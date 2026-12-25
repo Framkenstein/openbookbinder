@@ -536,7 +536,7 @@ def get_seed_books() -> List[BookRecord]:
                 audiobook_duration=item.get("audiobook_duration"),
                 cover_palette=item["cover_palette"],
                 cover_motif=item["cover_motif"],
-                cover_url=f"/api/books/{item['id']}/cover/front.png",
+                cover_url=f"/api/books/{item['id']}/cover/front.png?v=3&mode=artwork_framed&colors=3",
                 formats=_gutenberg_formats(gid),
                 popularity=pop,
                 source="seed",

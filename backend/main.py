@@ -228,9 +228,9 @@ def get_cover_png(
         if not target.exists():
             im = render_front_cover(book, cover_mode=mode, num_colors=colors)
             im.save(target, format="PNG")
-        return FileResponse(target, media_type="image/png", headers={"Cache-Control": "public, max-age=1800"})
+        return FileResponse(target, media_type="image/png", headers={"Cache-Control": "no-cache"})
     path = get_or_generate_cover(book, face=face)
-    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-cache"})
 
 
 @app.post("/api/spine/calculate", response_model=SpineCalcResponse)
