@@ -23,7 +23,44 @@ from backend.config import DATA_DIR
 from backend.models import BookRecord
 
 RAW_ART_DIR = DATA_DIR / "raw_artwork"
+BESPOKE_ART_DIR = DATA_DIR / "bespoke_art"
 RAW_ART_DIR.mkdir(parents=True, exist_ok=True)
+BESPOKE_ART_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def get_bespoke_artwork(book_id: str) -> Optional[Path]:
+    for ext in (".png", ".jpg", ".jpeg"):
+        p = BESPOKE_ART_DIR / f"{book_id}{ext}"
+        if p.exists() and p.stat().st_size > 2500:
+            return p
+    return None
+
+
+def map_bespoke_art_to_palette(
+    raw_img: Image.Image,
+    palette_hex: List[str],
+    num_colors: int = 3,
+    target_size: Tuple[int, int] = (540, 680),
+) -> Image.Image:
+    """Cleanly map a bespoke flat-color screenprint illustration to exact AMS filament hexes.
+
+    Preserves razor-sharp vector-like curves with zero muddy noise or edge artifacts!
+    """
+    tw, th = target_size
+    img = ImageOps.fit(raw_img.convert("RGB"), (tw, th), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+    ordered_pal = _sort_palette_by_luminance(palette_hex[: max(2, num_colors)])
+    while len(ordered_pal) < max(2, num_colors):
+        ordered_pal.append("#F4ECD8")
+    n = max(2, min(num_colors, len(ordered_pal)))
+
+    arr = np.asarray(img, dtype=np.float32)
+    pal_rgb = np.asarray([_hex_to_rgb(c) for c in ordered_pal[:n]], dtype=np.float32)
+    # Match using Euclidean RGB distance weighted slightly for human perception
+    weights = np.array([0.30, 0.59, 0.11], dtype=np.float32)
+    diff = (arr[:, :, None, :] - pal_rgb[None, None, :, :]) * weights[None, None, None, :]
+    labels = np.argmin(np.sum(diff * diff, axis=-1), axis=-1)
+    out = pal_rgb[labels].astype(np.uint8)
+    return Image.fromarray(out, mode="RGB").filter(ImageFilter.MedianFilter(size=3))
 
 
 def _hex_to_rgb(h: str) -> Tuple[int, int, int]:

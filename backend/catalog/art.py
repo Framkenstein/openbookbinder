@@ -17,7 +17,9 @@ from PIL import Image, ImageDraw, ImageFont
 
 from backend.catalog.artwork_fetcher import (
     extract_best_print_palette,
+    get_bespoke_artwork,
     get_cached_raw_artwork,
+    map_bespoke_art_to_palette,
     stylize_artwork_for_3d,
 )
 from backend.config import COVERS_DIR
@@ -229,18 +231,29 @@ def render_front_cover(
     while len(pal) < 2:
         pal.append("#F3EBDC")
 
-    # Resolve real public-domain artwork if requested
+    # Resolve bespoke flat 3-color illustration FIRST, else real public-domain cover
     raw_art: Optional[Image.Image] = raw_artwork_override
+    is_bespoke = False
     if raw_art is None and cover_mode in ("artwork_framed", "artwork_fullbleed"):
-        cached = get_cached_raw_artwork(book.id)
-        if cached:
+        bespoke_path = get_bespoke_artwork(book.id)
+        if bespoke_path:
             try:
-                raw_art = Image.open(cached).convert("RGB")
+                raw_art = Image.open(bespoke_path).convert("RGB")
+                is_bespoke = True
             except Exception:
                 raw_art = None
+        if raw_art is None:
+            cached = get_cached_raw_artwork(book.id)
+            if cached:
+                try:
+                    raw_art = Image.open(cached).convert("RGB")
+                except Exception:
+                    raw_art = None
 
-    # FULL-BLEED REAL ARTWORK (edge-to-edge 2/3/4-color woodcut/screenprint!)
+    # FULL-BLEED ARTWORK (edge-to-edge 2/3/4-color screenprint!)
     if raw_art is not None and cover_mode == "artwork_fullbleed":
+        if is_bespoke:
+            return map_bespoke_art_to_palette(raw_art, pal, num_colors=target_k, target_size=(w, h))
         return stylize_artwork_for_3d(raw_art, pal, num_colors=target_k, target_size=(w, h))
 
     # Color assignment sorted cleanly so contrast always pops even with 2 colors!
@@ -291,7 +304,10 @@ def render_front_cover(
 
         # Accent mat border around illustration
         draw.rectangle((art_x - 6, art_top - 6, art_x + art_w + 6, art_top + art_h + 6), outline=c_accent, width=6)
-        stylized = stylize_artwork_for_3d(raw_art, ordered, num_colors=target_k, target_size=(art_w, art_h))
+        if is_bespoke:
+            stylized = map_bespoke_art_to_palette(raw_art, ordered, num_colors=target_k, target_size=(art_w, art_h))
+        else:
+            stylized = stylize_artwork_for_3d(raw_art, ordered, num_colors=target_k, target_size=(art_w, art_h))
         img.paste(stylized, (art_x, art_top))
 
         # Author bar cleanly below illustration
