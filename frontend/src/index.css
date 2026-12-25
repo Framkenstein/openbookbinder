@@ -1,0 +1,47 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html, body {
+    background-color: #0B0C10;
+    color: #F5F1E8;
+    font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+    scroll-behavior: smooth;
+  }
+}
+
+/* Smooth horizontal shelf scrollbars hidden cleanly like Netflix */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Subtle cinema vignette overlay */
+.hero-vignette {
+  background:
+    linear-gradient(90deg, rgba(11, 12, 16, 0.96) 0%, rgba(11, 12, 16, 0.80) 42%, rgba(11, 12, 16, 0.30) 78%, rgba(11, 12, 16, 0.72) 100%),
+    linear-gradient(0deg, #0B0C10 0%, rgba(11, 12, 16, 0.35) 35%, rgba(11, 12, 16, 0.65) 100%);
+}
+
+/* Custom brass range slider */
+input[type='range'].obb-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background: #272B38;
+}
+input[type='range'].obb-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #E5A93C;
+  border: 2px solid #0B0C10;
+  cursor: pointer;
+}

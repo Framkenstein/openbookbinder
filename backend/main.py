@@ -1,0 +1,452 @@
+"""OpenBookBinder (OBB / openbookbinder.com) FastAPI backend."""
+
+from __future__ import annotations
+
+import uuid
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from PIL import Image
+
+from backend.catalog.art import (
+    get_or_generate_cover,
+    render_back_cover,
+    render_front_cover,
+    render_spine_strip,
+)
+from backend.catalog.popularity import compute_shelf_weights, score_and_sort_books
+from backend.catalog.sources import CatalogStore, fetch_librivox_audiobook, search_gutendex
+from backend.config import (
+    BRAND_INFO,
+    EXPORTS_DIR,
+    FILAMENT_PALETTES,
+    FRONTEND_DIST,
+    PAPER_PRESETS,
+    PRINTER_PRESETS,
+    TRIM_PRESETS,
+)
+from backend.cover_3d.geometry import build_complete_cover_assembly
+from backend.cover_3d.quantizer import decode_data_url_image, extract_palette, quantize_to_palette
+from backend.cover_3d.threemf_writer import write_multicolor_3mf, write_stl_bundle_zip
+from backend.models import (
+    BookRecord,
+    Cover3DRequest,
+    Cover3DResponse,
+    PrintBookRequest,
+    PrintBookResponse,
+    ShelfRow,
+    SpineCalcRequest,
+    SpineCalcResponse,
+)
+from backend.print_engine.fetcher import fetch_book_text
+from backend.print_engine.pdf_builder import generate_print_bundle
+from backend.print_engine.spine import calculate_spine
+
+app = FastAPI(
+    title="OpenBookBinder (OBB)",
+    description="Netflix-style open-source book discovery with universal home-print PDF imposition and Bambu multi-color 3D-printable covers.",
+    version="1.0.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+catalog = CatalogStore()
+
+
+@app.get("/api/health")
+def health() -> Dict[str, object]:
+    return {
+        "status": "ok",
+        "brand": BRAND_INFO["name"],
+        "domain": BRAND_INFO["domain"],
+        "catalog_size": len(catalog.all_books()),
+    }
+
+
+@app.get("/api/config")
+def get_config() -> Dict[str, object]:
+    return {
+        "brand": BRAND_INFO,
+        "printers": list(PRINTER_PRESETS.values()),
+        "papers": list(PAPER_PRESETS.values()),
+        "trims": list(TRIM_PRESETS.values()),
+        "filament_palettes": FILAMENT_PALETTES,
+    }
+
+
+@app.get("/api/books", response_model=List[BookRecord])
+async def list_books(
+    q: Optional[str] = Query(default=None, description="Search title, author, genre"),
+    audience: Optional[str] = Query(default=None, description="all | adult | children"),
+    genre: Optional[str] = Query(default=None),
+    live_search: bool = Query(default=False, description="Also query Gutendex live when searching"),
+) -> List[BookRecord]:
+    if q and live_search:
+        live = await search_gutendex(q)
+        catalog.upsert_many(live)
+
+    books = score_and_sort_books(catalog.all_books())
+    if audience and audience != "all":
+        if audience == "children":
+            books = [b for b in books if b.audience in ("children", "all_ages")]
+        else:
+            books = [b for b in books if b.audience in ("adult", "all_ages")]
+    if genre and genre != "all":
+        gl = genre.lower()
+        books = [b for b in books if any(gl in g.lower() for g in b.genres)]
+    if q:
+        ql = q.lower().strip()
+        books = [
+            b
+            for b in books
+            if ql in b.title.lower()
+            or ql in b.author.lower()
+            or any(ql in g.lower() for g in b.genres)
+            or ql in b.description.lower()
+        ]
+    return books
+
+
+@app.get("/api/shelves")
+def get_shelves() -> Dict[str, object]:
+    """Return curated Netflix/Hulu-style home feed rows ranked by OBB popularity score."""
+    all_sorted, children, audiobooks, quick_prints = compute_shelf_weights(catalog.all_books())
+    scifi_mystery = [
+        b for b in all_sorted if any(g in ("Sci-Fi", "Mystery", "Gothic", "Horror", "Adventure") for g in b.genres)
+    ]
+    philosophy = [
+        b for b in all_sorted if any(g in ("Philosophy", "History", "Non-Fiction", "Strategy") for g in b.genres)
+    ]
+    illustrated = [b for b in all_sorted if b.has_illustrations]
+
+    shelves = [
+        ShelfRow(
+            id="trending",
+            title="Trending Now on OBB",
+            subtitle="Ranked by the OpenBookBinder composite popularity algorithm (downloads + reader demand + printability).",
+            books=all_sorted[:12],
+        ),
+        ShelfRow(
+            id="childrens",
+            title="Children's & Illustrated Keepsakes",
+            subtitle="Storybooks built for chunky 32–45 lb matte paper and wipe-clean 3D shells.",
+            books=children,
+        ),
+        ShelfRow(
+            id="quick_prints",
+            title="Quick Weekend Prints",
+            subtitle="Under 220 pages — print, fold, glue, and snap inside a 3D cover in one afternoon.",
+            books=quick_prints[:12],
+        ),
+        ShelfRow(
+            id="adventure_scifi",
+            title="Sci-Fi, Gothic & Adventure",
+            subtitle="Dramatic high-contrast palettes that pop in multi-color PLA Matte & Silk.",
+            books=scifi_mystery[:12],
+        ),
+        ShelfRow(
+            id="philosophy",
+            title="Philosophy, Strategy & Timeless Wisdom",
+            subtitle="Pocket-sized heirloom bindings designed to live on your desk or nightstand.",
+            books=philosophy,
+        ),
+        ShelfRow(
+            id="illustrated",
+            title="Heirloom Classics with Audiobooks",
+            subtitle="Listen free via LibriVox while your 3D cover prints.",
+            books=audiobooks[:12],
+        ),
+    ]
+    return {
+        "hero": all_sorted[0] if all_sorted else None,
+        "shelves": [s.model_dump() for s in shelves],
+        "total_books": len(all_sorted),
+    }
+
+
+@app.get("/api/books/{book_id}", response_model=BookRecord)
+def get_book(book_id: str) -> BookRecord:
+    book = catalog.get(book_id)
+    if not book:
+        raise HTTPException(status_code=404, detail=f"Book '{book_id}' not found")
+    return book
+
+
+@app.get("/api/books/{book_id}/audiobook")
+async def get_book_audiobook(book_id: str) -> Dict[str, object]:
+    """Fetch real LibriVox MP3 chapter stream links for a book (cached)."""
+    book = catalog.get(book_id)
+    if not book:
+        raise HTTPException(status_code=404, detail="Book not found")
+    info = await fetch_librivox_audiobook(book.title)
+    if info.get("found"):
+        catalog.attach_audio(book_id, info)
+    return {
+        "book_id": book_id,
+        "title": book.title,
+        "found": bool(info.get("found")),
+        "duration": info.get("duration") or book.audiobook_duration,
+        "zip_url": info.get("zip_url"),
+        "rss_url": info.get("rss_url"),
+        "librivox_url": info.get("librivox_url"),
+        "chapters": info.get("chapters") or [],
+    }
+
+
+@app.get("/api/books/{book_id}/cover/{face}.png")
+def get_cover_png(book_id: str, face: str = "front") -> FileResponse:
+    if face not in ("front", "back", "spine"):
+        raise HTTPException(status_code=400, detail="face must be front, back, or spine")
+    book = catalog.get(book_id)
+    if not book:
+        raise HTTPException(status_code=404, detail="Book not found")
+    path = get_or_generate_cover(book, face=face)
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
+
+
+@app.post("/api/spine/calculate", response_model=SpineCalcResponse)
+def spine_calculate(req: SpineCalcRequest) -> SpineCalcResponse:
+    return calculate_spine(req)
+
+
+@app.post("/api/print/generate", response_model=PrintBookResponse)
+async def generate_print_pdfs(req: PrintBookRequest) -> PrintBookResponse:
+    book = catalog.get(req.book_id)
+    if not book:
+        raise HTTPException(status_code=404, detail="Book not found")
+    raw_text, is_sample = await fetch_book_text(book)
+    job_id = f"print_{uuid.uuid4().hex[:10]}"
+    file_paths, spine, pages_count, instructions = generate_print_bundle(job_id, book, raw_text, req)
+
+    urls = {k: f"/api/exports/{job_id}/{Path(v).name}" for k, v in file_paths.items()}
+    return PrintBookResponse(
+        job_id=job_id,
+        book_title=book.title,
+        files=urls,
+        spine=spine,
+        pages_typeset=pages_count,
+        is_sample_excerpt=is_sample,
+        duplex_instructions=instructions,
+    )
+
+
+@app.post("/api/cover3d/generate", response_model=Cover3DResponse)
+def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
+    book = catalog.get(req.book_id)
+    if not book:
+        raise HTTPException(status_code=404, detail="Book not found")
+
+    printer = PRINTER_PRESETS.get(req.printer_id) or PRINTER_PRESETS["bambu_a1_mini"]
+    spine_info = calculate_spine(
+        SpineCalcRequest(
+            page_count=req.page_count,
+            paper_id=req.paper_id,
+            trim_id=req.trim_id,
+            binding_mode="signatures",
+            signature_pages=16,
+        )
+    )
+
+    # Resolve color palette
+    palette_names: List[str] = []
+    if req.custom_palette and len(req.custom_palette) >= 2:
+        palette_hex = [c.upper() for c in req.custom_palette[: req.num_colors]]
+        palette_names = [f"Custom Slot {i+1}" for i in range(len(palette_hex))]
+    elif req.palette_id and req.palette_id in FILAMENT_PALETTES:
+        pal_objs = FILAMENT_PALETTES[req.palette_id]
+        palette_hex = [p["hex"].upper() for p in pal_objs[: req.num_colors]]
+        palette_names = [p["name"] for p in pal_objs[: req.num_colors]]
+    else:
+        base_pal = list(book.cover_palette or ["#18202C", "#F3EBDC", "#C89B3C", "#8A333B"])
+        palette_hex = [c.upper() for c in base_pal[: req.num_colors]]
+        palette_names = [f"AMS Slot {i+1}" for i in range(len(palette_hex))]
+
+    # Load user-uploaded cover images OR generate crisp book-jacket art in selected palette
+    front_img: Optional[Image.Image] = decode_data_url_image(req.front_cover_data_url) if req.front_cover_data_url else None
+    back_img: Optional[Image.Image] = decode_data_url_image(req.back_cover_data_url) if req.back_cover_data_url else None
+
+    if front_img is None:
+        front_img = render_front_cover(book, palette_override=palette_hex)
+    if back_img is None:
+        back_img = render_back_cover(book, palette_override=palette_hex)
+    spine_img = render_spine_strip(book, palette_override=palette_hex, title_override=req.spine_title_override)
+
+    # If user uploaded custom art and requested > palette length, auto-extract dominant colors
+    if req.front_cover_data_url and not req.palette_id and not req.custom_palette:
+        palette_hex = extract_palette([front_img, back_img], num_colors=req.num_colors)
+        palette_names = [f"Extracted Slot {i+1}" for i in range(len(palette_hex))]
+    else:
+        while len(palette_hex) < req.num_colors and req.num_colors <= 8:
+            # Pad gracefully only if requested
+            palette_hex.append(["#D8D2C5", "#6B7280", "#C89B3C", "#4A7A58"][len(palette_hex) % 4])
+            palette_names.append(f"AMS Slot {len(palette_hex)}")
+
+    # Print-friendly cell grid resolution (crisp ~1.5 mm effective voxel/art detail, fast & clean .3mf)
+    grid_w = 72
+    grid_h = max(64, int(round(grid_w * (spine_info.cover_height_mm / max(10.0, spine_info.cover_width_mm)))))
+    spine_grid_w = max(14, min(32, int(round(spine_info.outer_spine_width_mm / 1.4))))
+
+    # Flip X on flush_inlay because it prints face-DOWN on the build plate!
+    flip_face_down = req.art_style == "flush_inlay"
+    front_labels, front_prev = quantize_to_palette(front_img, palette_hex, grid_w, grid_h, flip_x=flip_face_down)
+    back_labels, back_prev = quantize_to_palette(back_img, palette_hex, grid_w, grid_h, flip_x=flip_face_down)
+    if req.include_spine_text:
+        spine_labels, spine_prev = quantize_to_palette(spine_img, palette_hex, spine_grid_w, grid_h, flip_x=flip_face_down)
+    else:
+        import numpy as np
+        spine_labels = np.zeros((grid_h, spine_grid_w), dtype=np.uint8)
+        spine_prev = Image.new("RGB", (spine_grid_w, grid_h), palette_hex[0])
+
+    assembly = build_complete_cover_assembly(
+        front_labels=front_labels,
+        back_labels=back_labels,
+        spine_labels=spine_labels,
+        cover_w_mm=spine_info.cover_width_mm,
+        cover_h_mm=spine_info.cover_height_mm,
+        spine_w_mm=spine_info.outer_spine_width_mm,
+        shell_t=req.shell_thickness_mm,
+        art_depth_mm=req.art_depth_mm,
+        art_style=req.art_style,
+        hinge_type=req.hinge_type,
+        include_text_block_lip=req.include_text_block_lip,
+        bg_slot=0,
+        bed_x_mm=printer["bed_x_mm"],
+        bed_y_mm=printer["bed_y_mm"],
+        auto_split_for_bed=req.auto_split_for_bed,
+        split_clearance_mm=req.split_clearance_mm,
+    )
+
+    job_id = f"cover_{uuid.uuid4().hex[:10]}"
+    job_dir = EXPORTS_DIR / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+    safe_slug = "".join(ch if ch.isalnum() else "_" for ch in book.title)[:28].strip("_")
+
+    prev_front = job_dir / "preview_front.png"
+    prev_back = job_dir / "preview_back.png"
+    prev_spine = job_dir / "preview_spine.png"
+    front_prev.resize((360, int(360 * grid_h / grid_w)), Image.Resampling.NEAREST).save(prev_front)
+    back_prev.resize((360, int(360 * grid_h / grid_w)), Image.Resampling.NEAREST).save(prev_back)
+    spine_prev.resize((120, int(360 * grid_h / grid_w)), Image.Resampling.NEAREST).save(prev_spine)
+
+    threemf_path = job_dir / f"OBB_{safe_slug}_{printer['id']}.3mf"
+    write_multicolor_3mf(
+        out_path=threemf_path,
+        parts=assembly["parts"],
+        palette_hex=palette_hex,
+        palette_names=palette_names,
+        title=book.title,
+        cover_w_mm=spine_info.cover_width_mm,
+        spine_w_mm=spine_info.outer_spine_width_mm,
+        bed_x_mm=printer["bed_x_mm"],
+        fits_single_plate=bool(assembly["bed_check"]["fits_single_plate"]),
+    )
+
+    readme = (
+        f"OpenBookBinder (openbookbinder.com) — 3D Print Sheet\n"
+        f"Book: {book.title} by {book.author}\n"
+        f"Target Printer: {printer['name']} ({printer['bed_x_mm']}×{printer['bed_y_mm']} mm)\n"
+        f"Cover Dimensions: {assembly['dimensions']['cover_w_mm']} × {assembly['dimensions']['cover_h_mm']} mm\n"
+        f"Spine Outer Width: {assembly['dimensions']['spine_w_mm']} mm (fits {spine_info.text_block_thickness_mm:.2f} mm text block)\n"
+        f"Art Mode: {req.art_style} | Hinge: {req.hinge_type}\n"
+        f"Filament Slots ({len(palette_hex)} colors):\n"
+        + "\n".join(f"  Slot {i+1}: {palette_names[i]} ({palette_hex[i]})" for i in range(len(palette_hex)))
+        + f"\n\nRecommended Slicer Settings:\n"
+        f"- Layer Height: 0.16 mm (0.20 mm first layer)\n"
+        f"- Wall Loops: 3 | Infill: 20% Gyroid | Supports: NONE\n"
+        f"- {'Hinge Pins: Cut 2 straight pieces of 1.75 mm filament to ' + str(assembly['filament_pin_len_mm']) + ' mm.' if req.hinge_type == 'filament_pin' else 'Attach spine & boards using cloth/PVA/TPU hinge.'}\n"
+    )
+
+    bundle_zip = job_dir / f"OBB_{safe_slug}_Bundle.zip"
+    write_stl_bundle_zip(
+        out_zip=bundle_zip,
+        parts=assembly["parts"],
+        palette_hex=palette_hex,
+        palette_names=palette_names,
+        preview_paths={"front": prev_front, "back": prev_back, "spine": prev_spine},
+        threemf_path=threemf_path,
+        readme_text=readme,
+    )
+
+    tips = [
+        f"Load these {len(palette_hex)} filaments into your AMS / AMS Lite / MMU slots in order: " + ", ".join(palette_names) + ".",
+        "Flush Face-Down Inlay prints artwork directly on your PEI build plate for a silky, factory-printed look!"
+        if req.art_style == "flush_inlay"
+        else "Raised Relief mode extrudes tactile multi-layer color artwork upward — zero mirroring needed!",
+    ]
+    if assembly["split_info"]["is_split"]:
+        tips.append(
+            f"Auto-Split Dovetail Joinery: Slide each Bottom half's hidden dovetail tabs into its matching Top half ({assembly['split_info']['dovetail_clearance_mm']:.2f} mm clearance) + 1 tiny drop of CA glue. Zero cut hinge knuckles!"
+        )
+    tips.append(
+        f"Hinge Assembly: Push 2 straight lengths of 1.75 mm filament ({assembly['filament_pin_len_mm']:.0f} mm each) through the alternating knuckles and snip flush."
+        if req.hinge_type == "filament_pin"
+        else "Flex / Glue Spine: Press your glued text block into the inner spine cradle and weight flat for 1 hour."
+    )
+    tips.append(str(assembly["bed_check"]["status"]))
+
+    return Cover3DResponse(
+        job_id=job_id,
+        book_title=book.title,
+        threemf_url=f"/api/exports/{job_id}/{threemf_path.name}",
+        bundle_zip_url=f"/api/exports/{job_id}/{bundle_zip.name}",
+        preview_front_url=f"/api/exports/{job_id}/{prev_front.name}",
+        preview_back_url=f"/api/exports/{job_id}/{prev_back.name}",
+        preview_spine_url=f"/api/exports/{job_id}/{prev_spine.name}",
+        palette_hex=palette_hex,
+        palette_names=palette_names,
+        dimensions=assembly["dimensions"],
+        bed_check=assembly["bed_check"],
+        split_info=assembly["split_info"],
+        filament_hinge_pin_length_mm=float(assembly["filament_pin_len_mm"]),
+        estimated_filament_g=float(assembly["estimated_filament_g"]),
+        estimated_print_hours=float(assembly["estimated_print_hours"]),
+        assembly_tips=tips,
+        mesh_stats=assembly["mesh_stats"],
+    )
+
+
+@app.get("/api/exports/{job_id}/{filename}")
+def download_export(job_id: str, filename: str) -> FileResponse:
+    # Prevent path traversal strictly
+    safe_job = Path(job_id).name
+    safe_file = Path(filename).name
+    target = (EXPORTS_DIR / safe_job / safe_file).resolve()
+    if not str(target).startswith(str(EXPORTS_DIR.resolve())) or not target.exists():
+        raise HTTPException(status_code=404, detail="Export file not found")
+    return FileResponse(target, filename=safe_file)
+
+
+# Serve built React frontend in production / 1-click launch mode
+if FRONTEND_DIST.exists():
+    assets_dir = FRONTEND_DIST / "assets"
+    if assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+    @app.get("/{full_path:path}")
+    def serve_spa(full_path: str):
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="API endpoint not found")
+        candidate = (FRONTEND_DIST / full_path).resolve()
+        if full_path and candidate.is_file() and str(candidate).startswith(str(FRONTEND_DIST.resolve())):
+            return FileResponse(candidate)
+        return FileResponse(FRONTEND_DIST / "index.html")
+else:
+    @app.get("/")
+    def root_info():
+        return JSONResponse(
+            {
+                "name": "OpenBookBinder (OBB)",
+                "domain": "openbookbinder.com",
+                "message": "Backend running! Build frontend (`npm run build` in frontend/) or run Vite dev server.",
+                "docs": "/docs",
+            }
+        )

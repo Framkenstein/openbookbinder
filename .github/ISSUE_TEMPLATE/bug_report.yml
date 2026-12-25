@@ -1,0 +1,21 @@
+name: Bug Report
+description: Report a bug in the OpenBookBinder catalog, PDF engine, or 3D cover generator
+labels: ['bug']
+body:
+  - type: input
+    id: printer
+    attributes:
+      label: Printer(s) Used
+      placeholder: e.g. Bambu Lab A1 mini (AMS Lite) + HP DeskJet
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Book / Settings to Reproduce
+      placeholder: Book title, Trim size, Paper weight, Small vs Large bed, Art mode, Hinge type
