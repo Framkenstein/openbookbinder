@@ -22,6 +22,7 @@ from backend.catalog.artwork_fetcher import (
     map_bespoke_art_to_palette,
     stylize_artwork_for_3d,
 )
+from backend.catalog.ornate_covers import has_ornate_illustration, render_ornate_illustration
 from backend.config import COVERS_DIR
 from backend.models import BookRecord
 
@@ -231,9 +232,11 @@ def render_front_cover(
     while len(pal) < 2:
         pal.append("#F3EBDC")
 
-    # Resolve bespoke flat 3-color illustration FIRST, else real public-domain cover
+    # Resolve bespoke illustration FIRST, then bespoke ornate 3-color vector art,
+    # keeping raw vintage scan conversion only as last-resort fallback for live Gutendex finds!
     raw_art: Optional[Image.Image] = raw_artwork_override
     is_bespoke = False
+    is_ornate = False
     if raw_art is None and cover_mode in ("artwork_framed", "artwork_fullbleed"):
         bespoke_path = get_bespoke_artwork(book.id)
         if bespoke_path:
@@ -242,7 +245,9 @@ def render_front_cover(
                 is_bespoke = True
             except Exception:
                 raw_art = None
-        if raw_art is None:
+        if raw_art is None and has_ornate_illustration(book.id):
+            is_ornate = True
+        if raw_art is None and not is_ornate:
             cached = get_cached_raw_artwork(book.id)
             if cached:
                 try:
@@ -251,10 +256,13 @@ def render_front_cover(
                     raw_art = None
 
     # FULL-BLEED ARTWORK (edge-to-edge 2/3/4-color screenprint!)
-    if raw_art is not None and cover_mode == "artwork_fullbleed":
-        if is_bespoke:
+    if cover_mode == "artwork_fullbleed":
+        if is_bespoke and raw_art is not None:
             return map_bespoke_art_to_palette(raw_art, pal, num_colors=target_k, target_size=(w, h))
-        return stylize_artwork_for_3d(raw_art, pal, num_colors=target_k, target_size=(w, h))
+        if is_ornate:
+            return render_ornate_illustration(book.id, pal, size=(w, h))
+        if raw_art is not None:
+            return stylize_artwork_for_3d(raw_art, pal, num_colors=target_k, target_size=(w, h))
 
     # Color assignment sorted cleanly so contrast always pops even with 2 colors!
     from backend.catalog.artwork_fetcher import _sort_palette_by_luminance
@@ -279,8 +287,8 @@ def render_front_cover(
     for px, py in ((m1, m1), (w - m1, m1), (m1, h - m1), (w - m1, h - m1)):
         draw.polygon([(px, py - cs), (px + cs, py), (px, py + cs), (px - cs, py)], fill=c_accent)
 
-    if raw_art is not None and cover_mode == "artwork_framed":
-        # FRAMED VINTAGE ARTWORK EDITION (looks like a Folio Society collector print!)
+    if (raw_art is not None or is_ornate) and cover_mode == "artwork_framed":
+        # FRAMED COLLECTOR EDITION (bespoke screenprint or ornate 3-color vector art!)
         f_small = _load_font(max(16, w // 32), serif=False, bold=True)
         badge = f"OBB  •  {abs(book.year)} {'BCE' if (book.year or 0) < 0 else ''}".strip() if book.year else "OPENBOOKBINDER"
         bb = draw.textbbox((0, 0), badge, font=f_small)
@@ -295,7 +303,7 @@ def render_front_cover(
             draw.text(((w - (lb[2] - lb[0])) // 2, ty), line, fill=c_ink, font=f_title)
             ty += int((lb[3] - lb[1]) * 1.15)
 
-        # Real simplified artwork panel centered cleanly!
+        # Illustration panel centered cleanly!
         art_top = max(ty + 14, int(h * 0.27))
         art_bot = int(h * 0.825)
         art_x = int(w * 0.115)
@@ -304,8 +312,10 @@ def render_front_cover(
 
         # Accent mat border around illustration
         draw.rectangle((art_x - 6, art_top - 6, art_x + art_w + 6, art_top + art_h + 6), outline=c_accent, width=6)
-        if is_bespoke:
+        if is_bespoke and raw_art is not None:
             stylized = map_bespoke_art_to_palette(raw_art, ordered, num_colors=target_k, target_size=(art_w, art_h))
+        elif is_ornate:
+            stylized = render_ornate_illustration(book.id, ordered, size=(art_w, art_h))
         else:
             stylized = stylize_artwork_for_3d(raw_art, ordered, num_colors=target_k, target_size=(art_w, art_h))
         img.paste(stylized, (art_x, art_top))
