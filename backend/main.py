@@ -8,6 +8,7 @@ from typing import Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
@@ -57,6 +58,7 @@ app = FastAPI(
     version="1.0.0",
 )
 
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -231,24 +233,36 @@ def get_cover_png(
     face: str = "front",
     mode: str = Query(default="artwork_framed"),
     colors: int = Query(default=3, ge=2, le=8),
+    thumb: int = Query(default=0, ge=0, le=1),
 ) -> FileResponse:
     if face not in ("front", "back", "spine"):
         raise HTTPException(status_code=400, detail="face must be front, back, or spine")
     book = catalog.get(book_id)
     if not book:
         raise HTTPException(status_code=404, detail="Book not found")
+    cache_hdr = {"Cache-Control": "public, max-age=86400, immutable"}
     if face == "front":
         if mode in ("artwork_framed", "artwork_fullbleed") and get_cached_raw_artwork(book.id) is None:
-            fetch_real_artwork_sync(book)
-        cache_key = f"{book.id}_front_{mode}_{colors}.png"
+            # Only fetch remote artwork synchronously when NOT rendering small card thumbs
+            # (keeps phone scrolling instantaneous for all 1,050 books!)
+            if not thumb:
+                fetch_real_artwork_sync(book)
         out = get_or_generate_cover(book, face="front")
-        target = out.parent / cache_key
-        if not target.exists():
+        full_target = out.parent / f"{book.id}_front_{mode}_{colors}.png"
+        if not full_target.exists():
             im = render_front_cover(book, cover_mode=mode, num_colors=colors)
-            im.save(target, format="PNG")
-        return FileResponse(target, media_type="image/png", headers={"Cache-Control": "no-cache"})
+            im.save(full_target, format="PNG")
+        if thumb:
+            thumb_target = out.parent / f"{book.id}_front_{mode}_{colors}_t.webp"
+            if not thumb_target.exists():
+                with Image.open(full_target) as src:
+                    src.convert("RGB").resize((300, 437), Image.Resampling.LANCZOS).save(
+                        thumb_target, format="WEBP", quality=78, method=4
+                    )
+            return FileResponse(thumb_target, media_type="image/webp", headers=cache_hdr)
+        return FileResponse(full_target, media_type="image/png", headers=cache_hdr)
     path = get_or_generate_cover(book, face=face)
-    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-cache"})
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
 
 
 @app.post("/api/spine/calculate", response_model=SpineCalcResponse)

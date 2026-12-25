@@ -3,6 +3,9 @@ import { Headphones, Sparkles, Printer } from 'lucide-react';
 
 export default function BookCard({ book, onSelect, rank }) {
   const score = book.popularity?.total_score ?? 0;
+  const thumbUrl = book.cover_url
+    ? `${book.cover_url}${book.cover_url.includes('?') ? '&' : '?'}thumb=1`
+    : '';
   return (
     <button
       onClick={() => onSelect(book)}
@@ -10,9 +13,10 @@ export default function BookCard({ book, onSelect, rank }) {
     >
       <div className="relative aspect-[7/10.2] rounded-xl overflow-hidden bg-[#14161D] border border-[#272B38] group-hover:border-[#E5A93C] shadow-lg group-hover:shadow-[#E5A93C]/20 transition-all">
         <img
-          src={book.cover_url}
+          src={thumbUrl}
           alt={book.title}
           loading="lazy"
+          decoding="async"
           className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
         />
 
