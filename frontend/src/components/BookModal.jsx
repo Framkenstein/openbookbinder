@@ -68,7 +68,7 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
   const [numColors, setNumColors] = useState(3);
   const [coverMode, setCoverMode] = useState('artwork_framed');
   const [paletteId, setPaletteId] = useState('');
-  const [artStyle, setArtStyle] = useState('flush_inlay');
+  const [artStyle, setArtStyle] = useState('raised_relief');
   const [hingeType, setHingeType] = useState('filament_pin');
   const [includeSpineText, setIncludeSpineText] = useState(true);
   const [spineTitleOverride, setSpineTitleOverride] = useState(book.title);
@@ -828,8 +828,8 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
                         onChange={(e) => setArtStyle(e.target.value)}
                         className="w-full px-3 py-2 rounded-lg bg-[#14161D] border border-[#272B38] text-sm text-[#F5F1E8]"
                       >
-                        <option value="flush_inlay">Flush Face-Down Inlay (Smooth PEI)</option>
-                        <option value="raised_relief">Raised Tactile Relief (Embossed)</option>
+                        <option value="raised_relief">Top-Facing Raised Relief (Instant View in Slicer)</option>
+                        <option value="flush_inlay">Flush Face-Down Inlay (Smooth PEI — flip under plate)</option>
                       </select>
                     </label>
 

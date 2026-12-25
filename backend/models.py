@@ -131,7 +131,7 @@ class Cover3DRequest(BaseModel):
     cover_mode: str = "artwork_framed"  # "artwork_framed" | "artwork_fullbleed" | "geometric"
     palette_id: Optional[str] = None
     custom_palette: Optional[List[str]] = None
-    art_style: str = "flush_inlay"  # "flush_inlay" | "raised_relief"
+    art_style: str = "raised_relief"  # "raised_relief" (top-facing visible!) | "flush_inlay" (face-down PEI)
     hinge_type: str = "filament_pin"  # "filament_pin" | "living_flex" | "glue_flat"
     shell_thickness_mm: float = Field(default=2.4, ge=1.6, le=4.5)
     art_depth_mm: float = Field(default=0.64, ge=0.4, le=1.6)

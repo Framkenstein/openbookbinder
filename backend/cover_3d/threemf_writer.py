@@ -21,12 +21,104 @@ preview PNGs, and a README print cheat-sheet (incl. exact AMS slot hex colors!).
 from __future__ import annotations
 
 import io
+import json
 import uuid
 import zipfile
 from pathlib import Path
 from typing import Dict, List
 
 import trimesh
+
+_TEMPLATE_PATH = Path(__file__).resolve().parent / "bambu_template_project_settings.json"
+
+
+def _build_bambu_project_settings(palette_hex: List[str], printer_bed_x: float = 180.0) -> str:
+    """Build a COMPLETE, crash-free 459-key Bambu Studio `project_settings.config`
+    with ALL per-filament arrays cleanly expanded to `len(palette_hex)` and
+    exact book cover filament colors injected into AMS Slots 1..N!"""
+    ps = json.loads(_TEMPLATE_PATH.read_text(encoding="utf-8"))
+    n = max(1, len(palette_hex))
+    hex_list = [c.upper() if c.startswith("#") else f"#{c.upper()}" for c in palette_hex]
+
+    # Expand every length-1 per-filament / thermal / fan / flow array cleanly to N slots
+    for k, v in list(ps.items()):
+        if isinstance(v, list) and len(v) == 1 and (
+            k.startswith("filament_")
+            or k.startswith("nozzle_temperature")
+            or k.startswith("hot_plate_temp")
+            or k.startswith("cool_plate_temp")
+            or k.startswith("textured_plate_temp")
+            or k.startswith("eng_plate_temp")
+            or k.startswith("supertack_plate_temp")
+            or k.startswith("fan_")
+            or k.startswith("slow_down_")
+            or k.startswith("overhang_fan_")
+            or k.startswith("retract")
+            or k.startswith("deretract")
+            or k.startswith("long_retract")
+            or k in (
+                "default_filament_colour",
+                "default_filament_profile",
+                "close_fan_the_first_x_layers",
+                "full_fan_speed_layer",
+                "additional_cooling_fan_speed",
+                "pre_start_fan_time",
+                "reduce_fan_stop_start_freq",
+                "enable_overhang_bridge_fan",
+                "chamber_temperatures",
+                "complete_print_exhaust_fan_speed",
+                "during_print_exhaust_fan_speed",
+                "pressure_advance",
+                "enable_pressure_advance",
+                "wipe",
+                "wipe_distance",
+                "z_hop",
+                "z_hop_types",
+                "temperature_vitrification",
+            )
+        ):
+            ps[k] = list(v) * n
+
+    # Exact AMS filament colors & clean PLA settings
+    ps["filament_colour"] = hex_list
+    ps["default_filament_colour"] = hex_list
+    ps["filament_type"] = ["PLA"] * n
+    ps["filament_vendor"] = ["Generic"] * n
+    ps["filament_self_index"] = [str(i + 1) for i in range(n)]
+    ps["filament_ids"] = [""] * n
+    ps["activate_air_filtration"] = ["0"] * n
+    ps["nozzle_temperature_range_high"] = ["240"] * n
+    ps["nozzle_temperature_range_low"] = ["190"] * n
+    ps["impact_strength_z"] = ["0"] * n
+    ps["required_nozzle_HRC"] = ["0"] * n
+    ps["volumetric_speed_coefficients"] = [""] * n
+    ps["hotend_cooling_rate"] = ["2"] * n
+    ps["hotend_heating_rate"] = ["2"] * n
+    # CRITICAL: Bambu Studio indexes [print, filament_1..filament_N, printer] -> MUST be N + 2!
+    ps["different_settings_to_system"] = [""] * (n + 2)
+    ps["inherits_group"] = [""] * (n + 2)
+    ps["version"] = "02.02.02.56"
+    ps["from"] = "project"
+
+    # Keep printer bed aligned cleanly with selected Small (180) vs Large (256) bed!
+    if printer_bed_x >= 250.0:
+        ps["printer_model"] = "Bambu Lab P1S"
+        ps["printable_area"] = ["0x0", "256x0", "256x256", "0x256"]
+        ps["filament_settings_id"] = ["Generic PLA @BBL X1C"] * n
+        ps["default_filament_profile"] = ["Bambu PLA Basic @BBL X1C"] * n
+    else:
+        ps["printer_model"] = "Bambu Lab A1 mini"
+        ps["printable_area"] = ["0x0", "180x0", "180x180", "0x180"]
+        ps["filament_settings_id"] = ["Generic PLA @BBL A1M"] * n
+        ps["default_filament_profile"] = ["Bambu PLA Basic @BBL A1M"] * n
+
+    # Clean NxN filament flush volume matrix (150 mm^3 default swaps)
+    if "flush_volumes_matrix" in ps:
+        ps["flush_volumes_matrix"] = ["0" if r == c else "180" for r in range(n) for c in range(n)]
+    if "flush_volumes_vector" in ps:
+        ps["flush_volumes_vector"] = ["140"] * (n * 2)
+
+    return json.dumps(ps, indent=2)
 
 
 def _det_uuid(seed: str) -> str:
@@ -88,10 +180,15 @@ def write_multicolor_3mf(
         }
         center_parts = True
     else:
-        # Center each part cleanly inside its own dedicated build plate (or Auto-Arrange safe)
-        stride = max(bed_x_mm + 40.0, cover_w_mm + 40.0)
+        # Match Bambu Studio's multi-plate 2-column grid so EVERY plate thumbnail & camera renders cleanly!
+        cols = 2
+        stride_x = max(bed_x_mm * 1.2, cover_w_mm + 40.0)
+        stride_y = max(bed_x_mm * 1.2, cover_w_mm + 40.0)
         ordered_names = list(parts.keys())
-        layout = {name: (idx * stride, 0.0) for idx, name in enumerate(ordered_names)}
+        layout = {
+            name: ((idx % cols) * stride_x, -(idx // cols) * stride_y)
+            for idx, name in enumerate(ordered_names)
+        }
         center_parts = False
 
     # Prepare standalone object sub-models + relationship entries + metadata
@@ -192,11 +289,11 @@ def write_multicolor_3mf(
             ty += spread_shift_y
         else:
             bmin, bmax = part_bounds.get(part_name, ([0, 0, 0], [cover_w_mm, cover_w_mm, 2]))
-            tx_base, _ = layout.get(part_name, (0.0, 0.0))
+            tx_base, ty_base = layout.get(part_name, (0.0, 0.0))
             pw = float(bmax[0] - bmin[0])
             ph = float(bmax[1] - bmin[1])
             tx = tx_base + (bed_x_mm - pw) * 0.5 - float(bmin[0])
-            ty = (bed_x_mm - ph) * 0.5 - float(bmin[1])
+            ty = ty_base + (bed_x_mm - ph) * 0.5 - float(bmin[1])
 
         item_uuid = _det_uuid(f"item/{title}/{part_name}/{parent_id}")
         build_items.append(
@@ -220,8 +317,9 @@ def write_multicolor_3mf(
         'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" '
         'xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" '
         'requiredextensions="p">\n'
-        ' <metadata name="Application">OpenBookBinder-1.0</metadata>\n'
+        ' <metadata name="Application">BambuStudio-02.02.02.56</metadata>\n'
         ' <metadata name="BambuStudio:3mfVersion">1</metadata>\n'
+        f' <metadata name="Description">Generated by OpenBookBinder (openbookbinder.com)</metadata>\n'
         f' <metadata name="Title">{safe_title} — OpenBookBinder Cover</metadata>\n'
         ' <resources>\n'
         + "\n".join(root_objects)
@@ -232,10 +330,42 @@ def write_multicolor_3mf(
         '</model>\n'
     )
 
+    # Build Bambu-valid <plate> assignments so multi-part covers open cleanly separated!
+    plate_xml_chunks: List[str] = []
+    if center_parts:
+        inst_lines = [
+            f'    <model_instance>\n      <metadata key="object_id" value="{oid}"/>\n'
+            f'      <metadata key="instance_id" value="0"/>\n      <metadata key="identify_id" value="{oid}"/>\n    </model_instance>'
+            for oid in [int(x.split('id="')[1].split('"')[0]) for x in ms_objects]
+        ]
+        plate_xml_chunks.append(
+            '  <plate>\n    <metadata key="plater_id" value="1"/>\n'
+            '    <metadata key="plater_name" value="OBB Full Cover"/>\n'
+            '    <metadata key="locked" value="false"/>\n'
+            + "\n".join(inst_lines)
+            + '\n  </plate>'
+        )
+    else:
+        for pidx, obj_blk in enumerate(ms_objects, start=1):
+            oid = obj_blk.split('id="')[1].split('"')[0]
+            pname = obj_blk.split('key="name" value="')[1].split('"')[0]
+            plate_xml_chunks.append(
+                f'  <plate>\n    <metadata key="plater_id" value="{pidx}"/>\n'
+                f'    <metadata key="plater_name" value="{pname}"/>\n'
+                '    <metadata key="locked" value="false"/>\n'
+                '    <model_instance>\n'
+                f'      <metadata key="object_id" value="{oid}"/>\n'
+                '      <metadata key="instance_id" value="0"/>\n'
+                f'      <metadata key="identify_id" value="{oid}"/>\n'
+                '    </model_instance>\n  </plate>'
+            )
+
     model_settings_xml = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<config>\n'
         + "\n".join(ms_objects)
+        + "\n"
+        + "\n".join(plate_xml_chunks)
         + '\n</config>\n'
     )
 
@@ -264,6 +394,16 @@ def write_multicolor_3mf(
         '</Relationships>\n'
     )
 
+    slice_info_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<config>\n'
+        '  <header>\n'
+        '    <header_item key="X-BBL-Client-Type" value="slicer"/>\n'
+        '    <header_item key="X-BBL-Client-Version" value="02.02.02.56"/>\n'
+        '  </header>\n'
+        '</config>\n'
+    )
+
     with zipfile.ZipFile(out_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("[Content_Types].xml", content_types_xml)
         zf.writestr("_rels/.rels", root_rels_xml)
@@ -272,6 +412,9 @@ def write_multicolor_3mf(
         for obj_file, xml_body in sub_models.items():
             zf.writestr(obj_file, xml_body)
         zf.writestr("Metadata/model_settings.config", model_settings_xml)
+        zf.writestr("Metadata/slice_info.config", slice_info_xml)
+        if _TEMPLATE_PATH.exists():
+            zf.writestr("Metadata/project_settings.config", _build_bambu_project_settings(palette_hex, bed_x_mm))
 
     return out_path
 

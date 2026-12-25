@@ -390,10 +390,12 @@ def render_back_cover(
     """Render a matching back cover featuring the book's most iconic quote & OBB colophon."""
     w, h = size
     pal = palette_override or book.cover_palette or ["#18202C", "#F3EBDC", "#C89B3C", "#8A333B"]
-    while len(pal) < 4:
-        pal.append("#C89B3C")
-
-    c_bg, c_ink, c_accent, c_sec = [_hex_to_rgb(c) for c in pal[:4]]
+    from backend.catalog.artwork_fetcher import _sort_palette_by_luminance
+    ordered = _sort_palette_by_luminance(pal)
+    c_bg = _hex_to_rgb(ordered[0])
+    c_ink = _hex_to_rgb(ordered[-1])
+    c_accent = _hex_to_rgb(ordered[1] if len(ordered) >= 3 else ordered[-1])
+    c_sec = _hex_to_rgb(ordered[2] if len(ordered) >= 4 else (ordered[1] if len(ordered) >= 3 else ordered[-1]))
     img = Image.new("RGB", (w, h), c_bg)
     draw = ImageDraw.Draw(img)
 
@@ -466,10 +468,12 @@ def render_spine_strip(
     """Render a vertical spine strip with rotated title, author, and OBB colophon."""
     w, h = size
     pal = palette_override or book.cover_palette or ["#18202C", "#F3EBDC", "#C89B3C", "#8A333B"]
-    while len(pal) < 4:
-        pal.append("#C89B3C")
-
-    c_bg, c_ink, c_accent, c_sec = [_hex_to_rgb(c) for c in pal[:4]]
+    from backend.catalog.artwork_fetcher import _sort_palette_by_luminance
+    ordered = _sort_palette_by_luminance(pal)
+    c_bg = _hex_to_rgb(ordered[0])
+    c_ink = _hex_to_rgb(ordered[-1])
+    c_accent = _hex_to_rgb(ordered[1] if len(ordered) >= 3 else ordered[-1])
+    c_sec = _hex_to_rgb(ordered[2] if len(ordered) >= 4 else (ordered[1] if len(ordered) >= 3 else ordered[-1]))
     img = Image.new("RGB", (w, h), c_bg)
     draw = ImageDraw.Draw(img)
 

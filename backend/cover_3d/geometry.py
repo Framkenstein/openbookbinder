@@ -426,9 +426,9 @@ def build_complete_cover_assembly(
             spine_extras.append(_make_box_mesh(-5.0, 0.0, 2.0, cover_h_mm - 2.0, 0.0, 0.64))
             spine_extras.append(_make_box_mesh(spine_w_mm, spine_w_mm + 5.0, 2.0, cover_h_mm - 2.0, 0.0, 0.64))
 
-        parts["back_cover"] = build_colored_panel(back_labels, cover_w_mm, cover_h_mm, shell_t, art_depth_mm, art_style, bg_slot, 0.0, 0.0, back_extras)
-        parts["spine"] = build_colored_panel(spine_labels, spine_w_mm, cover_h_mm, shell_t, art_depth_mm, art_style, bg_slot, 0.0, 0.0, spine_extras)
         parts["front_cover"] = build_colored_panel(front_labels, cover_w_mm, cover_h_mm, shell_t, art_depth_mm, art_style, bg_slot, 0.0, 0.0, front_extras)
+        parts["spine"] = build_colored_panel(spine_labels, spine_w_mm, cover_h_mm, shell_t, art_depth_mm, art_style, bg_slot, 0.0, 0.0, spine_extras)
+        parts["back_cover"] = build_colored_panel(back_labels, cover_w_mm, cover_h_mm, shell_t, art_depth_mm, art_style, bg_slot, 0.0, 0.0, back_extras)
         max_part_h = cover_h_mm
     else:
         # AUTO-SPLIT MID-HEIGHT (Top row of image = index [:split_row], Bottom row = [split_row:])

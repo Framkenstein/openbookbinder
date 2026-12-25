@@ -62,8 +62,12 @@ def test_multicolor_3mf_valid_structure_and_bambu_extruders(tmp_path):
         assert "3D/_rels/3dmodel.model.rels" in names
         assert any(n.startswith("3D/Objects/object_") and n.endswith(".model") for n in names)
         assert "Metadata/model_settings.config" in names
-        # Must NOT ship a partial/fake project_settings.config (crashes Bambu Studio GUI!)
-        assert "Metadata/project_settings.config" not in names
+        assert "Metadata/project_settings.config" in names
+        import json
+        ps = json.loads(zf.read("Metadata/project_settings.config").decode("utf-8"))
+        assert len(ps) >= 300
+        assert ps["filament_colour"] == [c.upper() for c in pal]
+        assert len(ps["filament_type"]) == len(pal)
 
         # Verify valid XML on model + Bambu extruder assignments
         model_root = ET.fromstring(zf.read("3D/3dmodel.model"))

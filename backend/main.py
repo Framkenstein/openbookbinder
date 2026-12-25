@@ -344,10 +344,10 @@ def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
             num_colors=req.num_colors,
         )
     if back_img is None:
-        back_img = render_back_cover(book, palette_override=palette_hex + ["#C89B3C"] * 2)
+        back_img = render_back_cover(book, palette_override=palette_hex)
     spine_img = render_spine_strip(
         book,
-        palette_override=palette_hex + ["#C89B3C"] * 2,
+        palette_override=palette_hex,
         title_override=req.spine_title_override,
     )
 
@@ -360,10 +360,10 @@ def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
             palette_hex.append(["#D8D2C5", "#6B7280", "#C89B3C", "#4A7A58"][len(palette_hex) % 4])
             palette_names.append(f"AMS Slot {len(palette_hex)}")
 
-    # Higher crisp cell resolution (~1.1–1.4 mm effective detail) so simplified engravings look super sharp!
-    grid_w = 96
-    grid_h = max(84, int(round(grid_w * (spine_info.cover_height_mm / max(10.0, spine_info.cover_width_mm)))))
-    spine_grid_w = max(16, min(36, int(round(spine_info.outer_spine_width_mm / 1.2))))
+    # High-clarity cell resolution (~1.0 mm effective detail) so art & quotes look razor-sharp in Bambu Studio!
+    grid_w = 136
+    grid_h = max(116, int(round(grid_w * (spine_info.cover_height_mm / max(10.0, spine_info.cover_width_mm)))))
+    spine_grid_w = max(18, min(42, int(round(spine_info.outer_spine_width_mm / 1.0))))
 
     # Flip X on flush_inlay because it prints face-DOWN on the build plate!
     flip_face_down = req.art_style == "flush_inlay"
