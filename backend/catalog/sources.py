@@ -194,10 +194,22 @@ async def fetch_librivox_audiobook(title: str, timeout: float = 8.0) -> Dict:
 
 
 class CatalogStore:
-    """In-memory + cached catalog uniting curated seeds with live Gutendex finds."""
+    """In-memory + persistent catalog uniting curated iconic-quote seeds,
+    the bulk-harvested 1,000+ book Gutendex snapshot (`data/catalog_1000.json`),
+    and live search results."""
 
     def __init__(self) -> None:
         self._books: Dict[str, BookRecord] = {b.id: b for b in get_seed_books()}
+        snap = CACHE_DIR.parent / "catalog_1000.json"
+        if snap.exists():
+            try:
+                raw_list = json.loads(snap.read_text(encoding="utf-8"))
+                for item in raw_list:
+                    bid = item.get("id")
+                    if bid and bid not in self._books:
+                        self._books[bid] = BookRecord(**item)
+            except Exception:
+                pass
 
     def all_books(self) -> List[BookRecord]:
         return list(self._books.values())

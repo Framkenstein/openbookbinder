@@ -4,8 +4,9 @@ import Logo from './Logo';
 
 const NAV_ITEMS = [
   { id: 'home', label: 'Home' },
-  { id: 'adult', label: 'Adult Classics' },
+  { id: 'picture', label: 'Picture Books' },
   { id: 'children', label: "Children's" },
+  { id: 'adult', label: 'Adult Classics' },
   { id: 'audiobooks', label: 'Audiobooks' },
 ];
 

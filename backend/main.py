@@ -91,8 +91,10 @@ def get_config() -> Dict[str, object]:
 @app.get("/api/books", response_model=List[BookRecord])
 async def list_books(
     q: Optional[str] = Query(default=None, description="Search title, author, genre"),
-    audience: Optional[str] = Query(default=None, description="all | adult | children"),
+    audience: Optional[str] = Query(default=None, description="all | adult | children | picture"),
     genre: Optional[str] = Query(default=None),
+    limit: int = Query(default=120, ge=1, le=1200),
+    offset: int = Query(default=0, ge=0),
     live_search: bool = Query(default=False, description="Also query Gutendex live when searching"),
 ) -> List[BookRecord]:
     if q and live_search:
@@ -101,7 +103,13 @@ async def list_books(
 
     books = score_and_sort_books(catalog.all_books())
     if audience and audience != "all":
-        if audience == "children":
+        if audience == "picture":
+            books = [
+                b for b in books
+                if any("picture" in g.lower() for g in b.genres)
+                or (b.audience == "children" and b.has_illustrations and b.estimated_pages <= 120)
+            ]
+        elif audience == "children":
             books = [b for b in books if b.audience in ("children", "all_ages")]
         else:
             books = [b for b in books if b.audience in ("adult", "all_ages")]
@@ -118,57 +126,67 @@ async def list_books(
             or any(ql in g.lower() for g in b.genres)
             or ql in b.description.lower()
         ]
-    return books
+    return books[offset : offset + limit]
 
 
 @app.get("/api/shelves")
 def get_shelves() -> Dict[str, object]:
     """Return curated Netflix/Hulu-style home feed rows ranked by OBB popularity score."""
     all_sorted, children, audiobooks, quick_prints = compute_shelf_weights(catalog.all_books())
+    picture_books = [
+        b for b in all_sorted
+        if any("picture" in g.lower() for g in b.genres)
+        or (b.audience == "children" and b.has_illustrations and b.estimated_pages <= 110)
+    ]
     scifi_mystery = [
         b for b in all_sorted if any(g in ("Sci-Fi", "Mystery", "Gothic", "Horror", "Adventure") for g in b.genres)
     ]
     philosophy = [
         b for b in all_sorted if any(g in ("Philosophy", "History", "Non-Fiction", "Strategy") for g in b.genres)
     ]
-    illustrated = [b for b in all_sorted if b.has_illustrations]
 
     shelves = [
         ShelfRow(
             id="trending",
             title="Trending Now on OBB",
-            subtitle="Ranked by the OpenBookBinder composite popularity algorithm (downloads + reader demand + printability).",
-            books=all_sorted[:12],
+            subtitle=f"Top picks across {len(all_sorted):,} public-domain books ranked by the OBB popularity algorithm.",
+            books=all_sorted[:16],
+        ),
+        ShelfRow(
+            id="picture_books",
+            title="Picture Books & Bedtime Stories (Ages 2–8)",
+            subtitle="Short, illustrated kids' favorites built for chunky Children's Square 32–45 lb matte printing.",
+            books=picture_books[:18],
         ),
         ShelfRow(
             id="childrens",
-            title="Children's & Illustrated Keepsakes",
-            subtitle="Storybooks built for chunky 32–45 lb matte paper and wipe-clean 3D shells.",
-            books=children,
+            title="Children's & Family Classics",
+            subtitle="Storybooks and chapter favorites for shared bedtime reading and wipe-clean 3D shells.",
+            books=children[:16],
         ),
         ShelfRow(
             id="quick_prints",
             title="Quick Weekend Prints",
             subtitle="Under 220 pages — print, fold, glue, and snap inside a 3D cover in one afternoon.",
-            books=quick_prints[:12],
+            books=quick_prints[:16],
         ),
         ShelfRow(
             id="adventure_scifi",
             title="Sci-Fi, Gothic & Adventure",
             subtitle="Dramatic high-contrast palettes that pop in multi-color PLA Matte & Silk.",
-            books=scifi_mystery[:12],
+            books=scifi_mystery[:16],
         ),
         ShelfRow(
             id="philosophy",
             title="Philosophy, Strategy & Timeless Wisdom",
             subtitle="Pocket-sized heirloom bindings designed to live on your desk or nightstand.",
-            books=philosophy,
+            books=philosophy[:16],
         ),
         ShelfRow(
             id="illustrated",
             title="Heirloom Classics with Audiobooks",
             subtitle="Listen free via LibriVox while your 3D cover prints.",
-            books=audiobooks[:12],
+            books=audiobooks[:16],
         ),
     ]
     return {

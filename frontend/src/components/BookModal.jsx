@@ -279,6 +279,14 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
                 <div className="rounded-xl overflow-hidden border border-[#272B38] shadow-xl">
                   <img src={book.cover_url} alt={book.title} className="w-full object-cover" />
                 </div>
+                {book.back_blurb && (
+                  <div className="p-3 rounded-xl bg-[#0B0C10] border border-[#272B38] text-xs italic font-serif text-[#E5DEC9] leading-relaxed">
+                    <div className="text-[9px] not-italic font-sans font-bold uppercase tracking-widest text-[#E5A93C] mb-1">
+                      Back Cover Quote
+                    </div>
+                    “{book.back_blurb}”
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     onClick={() => setTab('print')}

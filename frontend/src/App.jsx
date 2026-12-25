@@ -13,6 +13,7 @@ export default function App() {
   const [config, setConfig] = useState(null);
   const [hero, setHero] = useState(null);
   const [shelves, setShelves] = useState([]);
+  const [totalBooks, setTotalBooks] = useState(0);
   const [filteredBooks, setFilteredBooks] = useState(null);
   const [loading, setLoading] = useState(true);
   const [searching, setSearching] = useState(false);
@@ -31,6 +32,7 @@ export default function App() {
         setConfig(cfg);
         setHero(sh.hero);
         setShelves(sh.shelves || []);
+        setTotalBooks(sh.total_books || 0);
       })
       .finally(() => setLoading(false));
   }, []);
@@ -42,7 +44,14 @@ export default function App() {
     }
     setSearching(true);
     try {
-      const audience = tabVal === 'adult' ? 'adult' : tabVal === 'children' ? 'children' : 'all';
+      const audience =
+        tabVal === 'picture'
+          ? 'picture'
+          : tabVal === 'adult'
+          ? 'adult'
+          : tabVal === 'children'
+          ? 'children'
+          : 'all';
       let list = await api.searchBooks({ q: qVal.trim(), audience, live: useLive });
       if (tabVal === 'audiobooks') {
         list = list.filter((b) => b.has_audiobook);
@@ -95,8 +104,10 @@ export default function App() {
                 <h1 className="font-serif text-3xl font-bold">
                   {searchQuery
                     ? `Results for “${searchQuery}”`
+                    : activeTab === 'picture'
+                    ? 'Picture Books & Bedtime Stories'
                     : activeTab === 'children'
-                    ? "Children's & Illustrated Books"
+                    ? "Children's & Family Classics"
                     : activeTab === 'adult'
                     ? 'Adult Classics & Non-Fiction'
                     : 'Free Audiobooks (LibriVox)'}
@@ -104,7 +115,7 @@ export default function App() {
                 <p className="text-sm text-[#9AA0AC] mt-1">
                   {searching
                     ? 'Searching catalog...'
-                    : `${filteredBooks.length} public-domain titles ranked by OBB popularity score`}
+                    : `${filteredBooks.length} shown (from ${totalBooks.toLocaleString()} public-domain titles ranked by OBB popularity)`}
                 </p>
               </div>
               {liveSearch && searchQuery && (

@@ -387,7 +387,7 @@ def render_back_cover(
     palette_override: Optional[List[str]] = None,
     size: Tuple[int, int] = (700, 1020),
 ) -> Image.Image:
-    """Render a matching back cover with crisp blurb, edition emblem, and barcode block."""
+    """Render a matching back cover featuring the book's most iconic quote & OBB colophon."""
     w, h = size
     pal = palette_override or book.cover_palette or ["#18202C", "#F3EBDC", "#C89B3C", "#8A333B"]
     while len(pal) < 4:
@@ -397,41 +397,62 @@ def render_back_cover(
     img = Image.new("RGB", (w, h), c_bg)
     draw = ImageDraw.Draw(img)
 
-    m1 = int(w * 0.055)
-    m2 = int(w * 0.088)
+    m1 = int(w * 0.05)
+    m2 = int(w * 0.078)
     draw.rectangle((m1, m1, w - m1, h - m1), outline=c_accent, width=max(6, w // 90))
-    draw.rectangle((m2, m2, w - m2, h - m2), outline=c_sec, width=max(4, w // 140))
+    draw.rectangle((m2, m2, w - m2, h - m2), outline=c_sec, width=max(3, w // 180))
 
-    # Emblem medallion at top
-    draw.ellipse((w // 2 - 44, int(h * 0.14) - 44, w // 2 + 44, int(h * 0.14) + 44), fill=c_accent)
-    f_logo = _load_font(28, serif=True, bold=True)
+    # Corner studs matching front cover
+    cs = max(9, w // 48)
+    for px, py in ((m1, m1), (w - m1, m1), (m1, h - m1), (w - m1, h - m1)):
+        draw.polygon([(px, py - cs), (px + cs, py), (px, py + cs), (px - cs, py)], fill=c_accent)
+
+    # Top OBB medallion
+    draw.ellipse((w // 2 - 42, int(h * 0.13) - 42, w // 2 + 42, int(h * 0.13) + 42), fill=c_accent)
+    f_logo = _load_font(26, serif=True, bold=True)
     lb = draw.textbbox((0, 0), "OBB", font=f_logo)
-    draw.text((w // 2 - (lb[2] - lb[0]) // 2, int(h * 0.14) - (lb[3] - lb[1]) // 2 - 3), "OBB", fill=c_bg, font=f_logo)
+    draw.text((w // 2 - (lb[2] - lb[0]) // 2, int(h * 0.13) - (lb[3] - lb[1]) // 2 - 3), "OBB", fill=c_bg, font=f_logo)
 
-    # Back cover blurb
-    f_blurb = _load_font(max(24, w // 24), serif=True, bold=False)
-    blurb = book.back_blurb or book.description
-    wrapped = textwrap.wrap(blurb, width=30)[:8]
-    by = int(h * 0.28)
+    # Decorative giant opening quote mark
+    f_qmark = _load_font(max(92, w // 7), serif=True, bold=True)
+    qb = draw.textbbox((0, 0), "\u201C", font=f_qmark)
+    draw.text((w // 2 - (qb[2] - qb[0]) // 2, int(h * 0.21)), "\u201C", fill=c_accent, font=f_qmark)
+
+    # Iconic Quote centered elegantly (auto-scales font for shorter vs longer quotes!)
+    raw_quote = (book.back_blurb or book.description).strip().strip('"“”')
+    q_size = max(28, int(w * 0.052)) if len(raw_quote) <= 105 else max(24, int(w * 0.042))
+    wrap_w = 22 if len(raw_quote) <= 105 else 27
+    f_quote = _load_font(q_size, serif=True, bold=False)
+    wrapped = textwrap.wrap(f"\u201C{raw_quote}\u201D", width=wrap_w)[:8]
+
+    line_h = int(q_size * 1.48)
+    total_h = len(wrapped) * line_h
+    by = max(int(h * 0.34), int(h * 0.50 - total_h * 0.5))
     for line in wrapped:
-        bb = draw.textbbox((0, 0), line, font=f_blurb)
-        draw.text(((w - (bb[2] - bb[0])) // 2, by), line, fill=c_ink, font=f_blurb)
-        by += int((bb[3] - bb[1]) * 1.45)
+        bb = draw.textbbox((0, 0), line, font=f_quote)
+        draw.text(((w - (bb[2] - bb[0])) // 2, by), line, fill=c_ink, font=f_quote)
+        by += line_h
+
+    # Author attribution right below quote
+    attr = f"— {book.author.upper()}"
+    f_attr = _load_font(max(18, w // 30), serif=False, bold=True)
+    ab = draw.textbbox((0, 0), attr, font=f_attr)
+    draw.text(((w - (ab[2] - ab[0])) // 2, min(int(h * 0.72), by + 18)), attr, fill=c_accent, font=f_attr)
 
     # Subtle colophon rule
-    draw.rectangle((int(w * 0.30), int(h * 0.72), int(w * 0.70), int(h * 0.72) + 5), fill=c_accent)
+    draw.rectangle((int(w * 0.30), int(h * 0.79), int(w * 0.70), int(h * 0.79) + 5), fill=c_accent)
 
-    f_col = _load_font(max(18, w // 32), serif=False, bold=True)
+    f_col = _load_font(max(16, w // 36), serif=False, bold=True)
     col_lines = [
         "OPENBOOKBINDER.COM",
         f"PUBLIC DOMAIN  •  {book.audience.upper().replace('_', ' ')}",
         f"GENRE: {book.genres[0].upper() if book.genres else 'CLASSIC'}",
     ]
-    cy = int(h * 0.77)
+    cy = int(h * 0.825)
     for line in col_lines:
         cb = draw.textbbox((0, 0), line, font=f_col)
-        draw.text(((w - (cb[2] - cb[0])) // 2, cy), line, fill=c_sec if cy > int(h * 0.8) else c_ink, font=f_col)
-        cy += int(h * 0.042)
+        draw.text(((w - (cb[2] - cb[0])) // 2, cy), line, fill=c_ink if cy < int(h * 0.85) else c_accent, font=f_col)
+        cy += int(h * 0.036)
 
     return img
 
