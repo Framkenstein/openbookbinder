@@ -65,7 +65,8 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
   // 3D Cover studio state
   const [printerId, setPrinterId] = useState('bambu_a1_mini');
   const [autoSplitForBed, setAutoSplitForBed] = useState(true);
-  const [numColors, setNumColors] = useState(4);
+  const [numColors, setNumColors] = useState(3);
+  const [coverMode, setCoverMode] = useState('artwork_framed');
   const [paletteId, setPaletteId] = useState('');
   const [artStyle, setArtStyle] = useState('flush_inlay');
   const [hingeType, setHingeType] = useState('filament_pin');
@@ -173,6 +174,7 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
         page_count: pageCountFor3D,
         printer_id: printerId,
         num_colors: numColors,
+        cover_mode: coverMode,
         palette_id: paletteId || null,
         art_style: artStyle,
         hinge_type: hingeType,
@@ -192,7 +194,10 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
   };
 
   const pop = book.popularity;
-  const previewFront = coverResult?.preview_front_url || customFrontUrl || `/api/books/${book.id}/cover/front.png`;
+  const previewFront =
+    coverResult?.preview_front_url ||
+    customFrontUrl ||
+    `/api/books/${book.id}/cover/front.png?mode=${encodeURIComponent(coverMode)}&colors=${numColors}`;
   const previewBack = coverResult?.preview_back_url || customBackUrl || `/api/books/${book.id}/cover/back.png`;
   const previewSpine = coverResult?.preview_spine_url || `/api/books/${book.id}/cover/spine.png`;
   const activePrimaryHex = coverResult?.palette_hex?.[0] || (paletteId && palettes[paletteId]?.[0]?.hex) || book.cover_palette?.[0] || '#182438';
@@ -832,6 +837,64 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
                         <option value="glue_flat">Flat Boards (Cloth / Leather Glue-On Spine)</option>
                       </select>
                     </label>
+                  </div>
+
+                  {/* Cover Artwork Style (Real Public-Domain Art Simplified for 2–4 Color 3D Printing!) */}
+                  <div className="space-y-2 p-3 rounded-xl bg-[#14161D] border border-[#272B38]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] uppercase tracking-wider font-bold text-[#9AA0AC]">
+                        Cover Artwork Style
+                      </span>
+                      <div className="flex gap-1">
+                        {[
+                          { n: 2, label: '2-Color' },
+                          { n: 3, label: '3-Color' },
+                          { n: 4, label: '4-Color' },
+                        ].map((p) => (
+                          <button
+                            key={p.n}
+                            type="button"
+                            onClick={() => {
+                              setNumColors(p.n);
+                              setCoverResult(null);
+                            }}
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition ${
+                              numColors === p.n
+                                ? 'bg-[#E5A93C] border-[#E5A93C] text-[#0B0C10]'
+                                : 'bg-[#0B0C10] border-[#272B38] text-[#C6CBD4] hover:border-[#E5A93C]'
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {[
+                        { id: 'artwork_framed', title: 'Vintage Art', sub: 'Framed real cover' },
+                        { id: 'artwork_fullbleed', title: 'Full-Bleed', sub: 'Edge-to-edge woodcut' },
+                        { id: 'geometric', title: 'Clean Crest', sub: 'Minimalist motif' },
+                      ].map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            setCoverMode(m.id);
+                            setCoverResult(null);
+                          }}
+                          className={`py-2 px-2.5 rounded-lg border text-left transition ${
+                            coverMode === m.id
+                              ? 'bg-[#E5A93C] border-[#E5A93C] text-[#0B0C10]'
+                              : 'bg-[#0B0C10] border-[#272B38] text-[#C6CBD4] hover:border-[#E5A93C]'
+                          }`}
+                        >
+                          <div className="text-xs font-bold">{m.title}</div>
+                          <div className={`text-[9px] ${coverMode === m.id ? 'text-[#0B0C10]/80' : 'text-[#787F8C]'}`}>
+                            {m.sub}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   {/* Page count slider + AMS colors */}

@@ -18,6 +18,11 @@ from backend.catalog.art import (
     render_front_cover,
     render_spine_strip,
 )
+from backend.catalog.artwork_fetcher import (
+    extract_best_print_palette,
+    fetch_real_artwork_sync,
+    get_cached_raw_artwork,
+)
 from backend.catalog.popularity import compute_shelf_weights, score_and_sort_books
 from backend.catalog.sources import CatalogStore, fetch_librivox_audiobook, search_gutendex
 from backend.config import (
@@ -203,12 +208,27 @@ async def get_book_audiobook(book_id: str) -> Dict[str, object]:
 
 
 @app.get("/api/books/{book_id}/cover/{face}.png")
-def get_cover_png(book_id: str, face: str = "front") -> FileResponse:
+def get_cover_png(
+    book_id: str,
+    face: str = "front",
+    mode: str = Query(default="artwork_framed"),
+    colors: int = Query(default=3, ge=2, le=8),
+) -> FileResponse:
     if face not in ("front", "back", "spine"):
         raise HTTPException(status_code=400, detail="face must be front, back, or spine")
     book = catalog.get(book_id)
     if not book:
         raise HTTPException(status_code=404, detail="Book not found")
+    if face == "front":
+        if mode in ("artwork_framed", "artwork_fullbleed") and get_cached_raw_artwork(book.id) is None:
+            fetch_real_artwork_sync(book)
+        cache_key = f"{book.id}_front_{mode}_{colors}.png"
+        out = get_or_generate_cover(book, face="front")
+        target = out.parent / cache_key
+        if not target.exists():
+            im = render_front_cover(book, cover_mode=mode, num_colors=colors)
+            im.save(target, format="PNG")
+        return FileResponse(target, media_type="image/png", headers={"Cache-Control": "public, max-age=1800"})
     path = get_or_generate_cover(book, face=face)
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
 
@@ -256,29 +276,48 @@ def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
         )
     )
 
-    # Resolve color palette
+    # Resolve color palette (auto-picks highest-contrast 2–3 colors for woodcut/screenprint!)
     palette_names: List[str] = []
     if req.custom_palette and len(req.custom_palette) >= 2:
         palette_hex = [c.upper() for c in req.custom_palette[: req.num_colors]]
         palette_names = [f"Custom Slot {i+1}" for i in range(len(palette_hex))]
     elif req.palette_id and req.palette_id in FILAMENT_PALETTES:
         pal_objs = FILAMENT_PALETTES[req.palette_id]
-        palette_hex = [p["hex"].upper() for p in pal_objs[: req.num_colors]]
-        palette_names = [p["name"] for p in pal_objs[: req.num_colors]]
+        if req.num_colors in (2, 3):
+            picked = extract_best_print_palette([p["hex"].upper() for p in pal_objs], req.num_colors)
+            hex_to_name = {p["hex"].upper(): p["name"] for p in pal_objs}
+            palette_hex = picked
+            palette_names = [hex_to_name.get(h, f"AMS Slot {i+1}") for i, h in enumerate(picked)]
+        else:
+            palette_hex = [p["hex"].upper() for p in pal_objs[: req.num_colors]]
+            palette_names = [p["name"] for p in pal_objs[: req.num_colors]]
     else:
-        base_pal = list(book.cover_palette or ["#18202C", "#F3EBDC", "#C89B3C", "#8A333B"])
-        palette_hex = [c.upper() for c in base_pal[: req.num_colors]]
+        palette_hex = extract_best_print_palette(
+            list(book.cover_palette or ["#18202C", "#F3EBDC", "#C89B3C", "#8A333B"]),
+            req.num_colors,
+        )
         palette_names = [f"AMS Slot {i+1}" for i in range(len(palette_hex))]
 
-    # Load user-uploaded cover images OR generate crisp book-jacket art in selected palette
+    # Load user-uploaded cover images OR real public-domain artwork simplified to 2–4 colors!
     front_img: Optional[Image.Image] = decode_data_url_image(req.front_cover_data_url) if req.front_cover_data_url else None
     back_img: Optional[Image.Image] = decode_data_url_image(req.back_cover_data_url) if req.back_cover_data_url else None
 
     if front_img is None:
-        front_img = render_front_cover(book, palette_override=palette_hex)
+        if req.cover_mode in ("artwork_framed", "artwork_fullbleed") and get_cached_raw_artwork(book.id) is None:
+            fetch_real_artwork_sync(book)
+        front_img = render_front_cover(
+            book,
+            palette_override=palette_hex,
+            cover_mode=req.cover_mode,
+            num_colors=req.num_colors,
+        )
     if back_img is None:
-        back_img = render_back_cover(book, palette_override=palette_hex)
-    spine_img = render_spine_strip(book, palette_override=palette_hex, title_override=req.spine_title_override)
+        back_img = render_back_cover(book, palette_override=palette_hex + ["#C89B3C"] * 2)
+    spine_img = render_spine_strip(
+        book,
+        palette_override=palette_hex + ["#C89B3C"] * 2,
+        title_override=req.spine_title_override,
+    )
 
     # If user uploaded custom art and requested > palette length, auto-extract dominant colors
     if req.front_cover_data_url and not req.palette_id and not req.custom_palette:
@@ -286,14 +325,13 @@ def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
         palette_names = [f"Extracted Slot {i+1}" for i in range(len(palette_hex))]
     else:
         while len(palette_hex) < req.num_colors and req.num_colors <= 8:
-            # Pad gracefully only if requested
             palette_hex.append(["#D8D2C5", "#6B7280", "#C89B3C", "#4A7A58"][len(palette_hex) % 4])
             palette_names.append(f"AMS Slot {len(palette_hex)}")
 
-    # Print-friendly cell grid resolution (crisp ~1.5 mm effective voxel/art detail, fast & clean .3mf)
-    grid_w = 72
-    grid_h = max(64, int(round(grid_w * (spine_info.cover_height_mm / max(10.0, spine_info.cover_width_mm)))))
-    spine_grid_w = max(14, min(32, int(round(spine_info.outer_spine_width_mm / 1.4))))
+    # Higher crisp cell resolution (~1.1–1.4 mm effective detail) so simplified engravings look super sharp!
+    grid_w = 96
+    grid_h = max(84, int(round(grid_w * (spine_info.cover_height_mm / max(10.0, spine_info.cover_width_mm)))))
+    spine_grid_w = max(16, min(36, int(round(spine_info.outer_spine_width_mm / 1.2))))
 
     # Flip X on flush_inlay because it prints face-DOWN on the build plate!
     flip_face_down = req.art_style == "flush_inlay"

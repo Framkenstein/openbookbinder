@@ -127,7 +127,8 @@ class Cover3DRequest(BaseModel):
     paper_id: str = "24lb_premium"
     page_count: int = Field(default=160, ge=8, le=1600)
     printer_id: str = "bambu_a1_mini"
-    num_colors: int = Field(default=4, ge=2, le=8)
+    num_colors: int = Field(default=3, ge=2, le=8)
+    cover_mode: str = "artwork_framed"  # "artwork_framed" | "artwork_fullbleed" | "geometric"
     palette_id: Optional[str] = None
     custom_palette: Optional[List[str]] = None
     art_style: str = "flush_inlay"  # "flush_inlay" | "raised_relief"

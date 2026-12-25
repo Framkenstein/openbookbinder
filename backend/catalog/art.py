@@ -15,6 +15,11 @@ from typing import List, Optional, Tuple
 
 from PIL import Image, ImageDraw, ImageFont
 
+from backend.catalog.artwork_fetcher import (
+    extract_best_print_palette,
+    get_cached_raw_artwork,
+    stylize_artwork_for_3d,
+)
 from backend.config import COVERS_DIR
 from backend.models import BookRecord
 
@@ -200,33 +205,113 @@ def render_front_cover(
     book: BookRecord,
     palette_override: Optional[List[str]] = None,
     size: Tuple[int, int] = (700, 1020),
+    cover_mode: str = "artwork_framed",
+    num_colors: Optional[int] = None,
+    raw_artwork_override: Optional[Image.Image] = None,
 ) -> Image.Image:
-    """Render a crisp 4-color posterized front cover suited for both web & 3D AMS print."""
-    w, h = size
-    pal = palette_override or book.cover_palette or ["#18202C", "#F3EBDC", "#C89B3C", "#8A333B"]
-    while len(pal) < 4:
-        pal.append("#C89B3C")
+    """Render a crisp front cover suited for BOTH web browsing & 2–4+ color 3D AMS printing.
 
-    c_bg = _hex_to_rgb(pal[0])
-    c_ink = _hex_to_rgb(pal[1])
-    c_accent = _hex_to_rgb(pal[2])
-    c_sec = _hex_to_rgb(pal[3])
+    Modes:
+    - `artwork_framed` (default): Real public-domain cover art simplified to 2–4 colors
+      inside an heirloom OpenBookBinder frame with clean legible title & author.
+    - `artwork_fullbleed`: Full edge-to-edge simplified woodcut/screenprint artwork.
+    - `geometric`: Clean original geometric crest motif.
+    """
+    w, h = size
+    target_k = num_colors if num_colors is not None else (len(palette_override) if palette_override else 3)
+    target_k = max(2, min(8, target_k))
+
+    if palette_override:
+        pal = list(palette_override)
+    else:
+        pal = extract_best_print_palette(book.cover_palette or ["#18202C", "#F3EBDC", "#C89B3C", "#8A333B"], target_k)
+
+    while len(pal) < 2:
+        pal.append("#F3EBDC")
+
+    # Resolve real public-domain artwork if requested
+    raw_art: Optional[Image.Image] = raw_artwork_override
+    if raw_art is None and cover_mode in ("artwork_framed", "artwork_fullbleed"):
+        cached = get_cached_raw_artwork(book.id)
+        if cached:
+            try:
+                raw_art = Image.open(cached).convert("RGB")
+            except Exception:
+                raw_art = None
+
+    # FULL-BLEED REAL ARTWORK (edge-to-edge 2/3/4-color woodcut/screenprint!)
+    if raw_art is not None and cover_mode == "artwork_fullbleed":
+        return stylize_artwork_for_3d(raw_art, pal, num_colors=target_k, target_size=(w, h))
+
+    # Color assignment sorted cleanly so contrast always pops even with 2 colors!
+    from backend.catalog.artwork_fetcher import _sort_palette_by_luminance
+    ordered = _sort_palette_by_luminance(pal[: max(2, target_k)])
+    c_bg = _hex_to_rgb(ordered[0])
+    c_ink = _hex_to_rgb(ordered[-1])
+    c_accent = _hex_to_rgb(ordered[1] if len(ordered) >= 3 else ordered[-1])
+    c_sec = _hex_to_rgb(ordered[2] if len(ordered) >= 4 else (ordered[1] if len(ordered) >= 3 else ordered[-1]))
 
     img = Image.new("RGB", (w, h), c_bg)
     draw = ImageDraw.Draw(img)
 
     # Outer heirloom frame
-    m1 = int(w * 0.055)
-    m2 = int(w * 0.088)
+    m1 = int(w * 0.05)
+    m2 = int(w * 0.078)
     draw.rectangle((m1, m1, w - m1, h - m1), outline=c_accent, width=max(6, w // 90))
-    draw.rectangle((m2, m2, w - m2, h - m2), outline=c_sec, width=max(4, w // 140))
+    if target_k >= 3:
+        draw.rectangle((m2, m2, w - m2, h - m2), outline=c_sec, width=max(3, w // 180))
 
     # Corner diamond studs
-    cs = max(10, w // 42)
+    cs = max(9, w // 48)
     for px, py in ((m1, m1), (w - m1, m1), (m1, h - m1), (w - m1, h - m1)):
         draw.polygon([(px, py - cs), (px + cs, py), (px, py + cs), (px - cs, py)], fill=c_accent)
 
-    # Top badge / year
+    if raw_art is not None and cover_mode == "artwork_framed":
+        # FRAMED VINTAGE ARTWORK EDITION (looks like a Folio Society collector print!)
+        f_small = _load_font(max(16, w // 32), serif=False, bold=True)
+        badge = f"OBB  •  {abs(book.year)} {'BCE' if (book.year or 0) < 0 else ''}".strip() if book.year else "OPENBOOKBINDER"
+        bb = draw.textbbox((0, 0), badge, font=f_small)
+        draw.text(((w - (bb[2] - bb[0])) // 2, int(h * 0.095)), badge, fill=c_accent, font=f_small)
+
+        # Compact sharp title banner at top
+        f_title = _load_font(max(30, int(w * 0.068)), serif=True, bold=True)
+        lines = textwrap.wrap(book.title, width=20)[:2]
+        ty = int(h * 0.132)
+        for line in lines:
+            lb = draw.textbbox((0, 0), line, font=f_title)
+            draw.text(((w - (lb[2] - lb[0])) // 2, ty), line, fill=c_ink, font=f_title)
+            ty += int((lb[3] - lb[1]) * 1.15)
+
+        # Real simplified artwork panel centered cleanly!
+        art_top = max(ty + 14, int(h * 0.27))
+        art_bot = int(h * 0.825)
+        art_x = int(w * 0.115)
+        art_w = w - 2 * art_x
+        art_h = art_bot - art_top
+
+        # Accent mat border around illustration
+        draw.rectangle((art_x - 6, art_top - 6, art_x + art_w + 6, art_top + art_h + 6), outline=c_accent, width=6)
+        stylized = stylize_artwork_for_3d(raw_art, ordered, num_colors=target_k, target_size=(art_w, art_h))
+        img.paste(stylized, (art_x, art_top))
+
+        # Author bar cleanly below illustration
+        f_author = _load_font(max(22, int(w * 0.044)), serif=False, bold=True)
+        author_text = book.author.upper()
+        ab = draw.textbbox((0, 0), author_text, font=f_author)
+        aw = ab[2] - ab[0]
+        if aw > w * 0.78:
+            f_author = _load_font(max(18, int(w * 0.036)), serif=False, bold=True)
+            ab = draw.textbbox((0, 0), author_text, font=f_author)
+            aw = ab[2] - ab[0]
+        draw.text(((w - aw) // 2, int(h * 0.855)), author_text, fill=c_ink, font=f_author)
+
+        f_imp = _load_font(max(14, w // 40), serif=False, bold=True)
+        imp = "OPENBOOKBINDER.COM"
+        ib = draw.textbbox((0, 0), imp, font=f_imp)
+        draw.text(((w - (ib[2] - ib[0])) // 2, int(h * 0.905)), imp, fill=c_accent, font=f_imp)
+        return img
+
+    # FALLBACK / GEOMETRIC CREST MODE
     f_small = _load_font(max(18, w // 28), serif=False, bold=True)
     badge = f"OPENBOOKBINDER  •  {abs(book.year)} {'BCE' if (book.year or 0) < 0 else ''}" if book.year else "OPENBOOKBINDER EDITION"
     badge = badge.strip()
@@ -234,7 +319,6 @@ def render_front_cover(
     bw = bbox[2] - bbox[0]
     draw.text(((w - bw) // 2, int(h * 0.115)), badge, fill=c_accent, font=f_small)
 
-    # Title block
     f_title = _load_font(max(36, int(w * 0.086)), serif=True, bold=True)
     lines = textwrap.wrap(book.title, width=16)
     if len(lines) > 3:
@@ -248,16 +332,13 @@ def render_front_cover(
         draw.text(((w - lw) // 2, ty), line, fill=c_ink, font=f_title)
         ty += int(lh * 1.18)
 
-    # Divider rule
     ry = max(ty + int(h * 0.02), int(h * 0.34))
     draw.rectangle((int(w * 0.30), ry, int(w * 0.70), ry + max(4, h // 180)), fill=c_accent)
 
-    # Central geometric motif
     motif_cy = int(h * 0.58)
     motif_r = int(min(w, h) * 0.25)
     _draw_motif(draw, book.cover_motif, w // 2, motif_cy, motif_r, c_accent, c_sec, c_bg)
 
-    # Author name at bottom
     f_author = _load_font(max(24, int(w * 0.048)), serif=False, bold=True)
     author_text = book.author.upper()
     ab = draw.textbbox((0, 0), author_text, font=f_author)
@@ -268,12 +349,10 @@ def render_front_cover(
         aw = ab[2] - ab[0]
     draw.text(((w - aw) // 2, int(h * 0.835)), author_text, fill=c_ink, font=f_author)
 
-    # Tiny OBB imprint bottom mark
     f_imp = _load_font(max(16, w // 36), serif=False, bold=True)
     imp = "OBB PRESS"
     ib = draw.textbbox((0, 0), imp, font=f_imp)
     draw.text(((w - (ib[2] - ib[0])) // 2, int(h * 0.895)), imp, fill=c_accent, font=f_imp)
-
     return img
 
 
