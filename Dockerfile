@@ -11,6 +11,7 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/ ./backend/
+COPY data/catalog_1000.json ./data/catalog_1000.json
 COPY data/raw_artwork/ ./data/raw_artwork/
 COPY data/bespoke_art/ ./data/bespoke_art/
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
