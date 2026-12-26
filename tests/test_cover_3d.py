@@ -380,5 +380,16 @@ def test_multirow_inner_spine_carrier_scales_with_book_thickness():
         assert (b - a) >= 3.15
 
 
+def test_load_font_is_scalable_truetype_never_tiny_bitmap():
+    """Ensure cover typography NEVER falls back to Pillow's 10px default bitmap font
+    (regression test for tiny text on Linux/Render Docker deploys)."""
+    from backend.catalog.art import _load_font
+
+    for serif, bold in ((True, True), (True, False), (False, True), (False, False)):
+        f = _load_font(48, serif=serif, bold=bold)
+        bb = f.getbbox("Alice")
+        assert (bb[3] - bb[1]) >= 28, f"Font fallback too small! serif={serif} bold={bold} bbox={bb}"
+
+
 
 
