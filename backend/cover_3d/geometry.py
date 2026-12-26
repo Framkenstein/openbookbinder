@@ -18,6 +18,10 @@ from typing import Dict, List, Tuple
 import numpy as np
 import trimesh
 
+from backend.cover_3d.binding_hardware import (
+    build_binding_hardware_parts,
+    build_external_spine_clip_rails,
+)
 from backend.cover_3d.vectorizer import build_smooth_vector_layer_mesh, has_vectorizer
 
 
@@ -396,6 +400,9 @@ def build_complete_cover_assembly(
     art_style: str = "flush_inlay",
     hinge_type: str = "filament_pin",
     include_text_block_lip: bool = True,
+    include_binding_hardware: bool = True,
+    page_h_mm: float | None = None,
+    text_block_mm: float | None = None,
     bg_slot: int = 0,
     bed_x_mm: float = 180.0,
     bed_y_mm: float = 180.0,
@@ -434,7 +441,18 @@ def build_complete_cover_assembly(
             spine_extras.append(_build_hinge_knuckles(0.0, 0.0, cover_h_mm, shell_t, is_cover_side=False, side_sign=-1.0, num_segments=8))
             spine_extras.append(_build_hinge_knuckles(spine_w_mm, 0.0, cover_h_mm, shell_t, is_cover_side=False, side_sign=1.0, num_segments=8))
 
-        if include_text_block_lip and spine_w_mm >= 8.0:
+        if include_binding_hardware and spine_w_mm >= 8.5:
+            spine_extras.extend(
+                build_external_spine_clip_rails(
+                    spine_w_mm=spine_w_mm,
+                    y0=0.0,
+                    y1=cover_h_mm,
+                    shell_t=shell_t,
+                    is_bottom_split=False,
+                    is_top_split=False,
+                )
+            )
+        elif include_text_block_lip and spine_w_mm >= 8.0:
             lip_h = min(4.2, shell_t + 1.8)
             lip_w = 1.4
             spine_extras.append(_make_box_mesh(0.2, 0.2 + lip_w, 4.0, cover_h_mm - 4.0, shell_t, lip_h))
@@ -445,7 +463,8 @@ def build_complete_cover_assembly(
             spine_extras.append(_make_box_mesh(spine_w_mm, spine_w_mm + 5.0, 2.0, cover_h_mm - 2.0, 0.0, 0.64))
 
         parts["front_cover"] = build_colored_panel(front_labels, cover_w_mm, cover_h_mm, shell_t, art_depth_mm, art_style, bg_slot, 0.0, 0.0, front_extras)
-        parts["spine"] = build_colored_panel(spine_labels, spine_w_mm, cover_h_mm, shell_t, art_depth_mm, art_style, bg_slot, 0.0, 0.0, spine_extras)
+        spine_style = "flush_inlay" if (include_binding_hardware and spine_w_mm >= 8.5) else art_style
+        parts["spine"] = build_colored_panel(spine_labels, spine_w_mm, cover_h_mm, shell_t, art_depth_mm, spine_style, bg_slot, 0.0, 0.0, spine_extras)
         parts["back_cover"] = build_colored_panel(back_labels, cover_w_mm, cover_h_mm, shell_t, art_depth_mm, art_style, bg_slot, 0.0, 0.0, back_extras)
         max_part_h = cover_h_mm
     else:
@@ -480,7 +499,20 @@ def build_complete_cover_assembly(
                     top_extras.append(_build_hinge_knuckles(0.0, 0.0, top_h_mm, shell_t, False, -1.0, num_segments=4, seg_offset=4))
                     top_extras.append(_build_hinge_knuckles(w_mm, 0.0, top_h_mm, shell_t, False, 1.0, num_segments=4, seg_offset=4))
 
-            if is_spine and include_text_block_lip and w_mm >= 8.0:
+            if is_spine and include_binding_hardware and w_mm >= 8.5:
+                bot_extras.extend(
+                    build_external_spine_clip_rails(
+                        spine_w_mm=w_mm, y0=0.0, y1=bot_h_mm, shell_t=shell_t,
+                        is_bottom_split=True, is_top_split=False,
+                    )
+                )
+                top_extras.extend(
+                    build_external_spine_clip_rails(
+                        spine_w_mm=w_mm, y0=0.0, y1=top_h_mm, shell_t=shell_t,
+                        is_bottom_split=False, is_top_split=True,
+                    )
+                )
+            elif is_spine and include_text_block_lip and w_mm >= 8.0:
                 lip_h = min(4.2, shell_t + 1.8)
                 lip_w = 1.4
                 bot_extras.append(_make_box_mesh(0.2, 0.2 + lip_w, 4.0, bot_h_mm, shell_t, lip_h))
@@ -494,22 +526,58 @@ def build_complete_cover_assembly(
                 top_extras.append(_make_box_mesh(-5.0, 0.0, 0.0, top_h_mm - 2.0, 0.0, 0.64))
                 top_extras.append(_make_box_mesh(w_mm, w_mm + 5.0, 0.0, top_h_mm - 2.0, 0.0, 0.64))
 
-            bot_backing = _build_split_backing_with_tabs(w_mm, bot_h_mm, back_z0, back_z1, is_bottom_half=True, is_spine=is_spine, clearance_mm=split_clearance_mm)
-            top_backing = _build_split_backing_with_tabs(w_mm, top_h_mm, back_z0, back_z1, is_bottom_half=False, is_spine=is_spine, clearance_mm=split_clearance_mm)
+            panel_style = "flush_inlay" if (is_spine and include_binding_hardware and w_mm >= 8.5) else art_style
+            panel_back_z0 = 0.0 if panel_style == "raised_relief" else art_d
+            bot_backing = _build_split_backing_with_tabs(w_mm, bot_h_mm, panel_back_z0, back_z1, is_bottom_half=True, is_spine=is_spine, clearance_mm=split_clearance_mm)
+            top_backing = _build_split_backing_with_tabs(w_mm, top_h_mm, panel_back_z0, back_z1, is_bottom_half=False, is_spine=is_spine, clearance_mm=split_clearance_mm)
 
             parts[f"{base_name}_bottom"] = build_colored_panel(
-                bot_lbl, w_mm, bot_h_mm, shell_t, art_depth_mm, art_style, bg_slot, 0.0, 0.0, bot_extras, custom_backing=bot_backing
+                bot_lbl, w_mm, bot_h_mm, shell_t, art_depth_mm, panel_style, bg_slot, 0.0, 0.0, bot_extras, custom_backing=bot_backing
             )
             parts[f"{base_name}_top"] = build_colored_panel(
-                top_lbl, w_mm, top_h_mm, shell_t, art_depth_mm, art_style, bg_slot, 0.0, 0.0, top_extras, custom_backing=top_backing
+                top_lbl, w_mm, top_h_mm, shell_t, art_depth_mm, panel_style, bg_slot, 0.0, 0.0, top_extras, custom_backing=top_backing
             )
 
         max_part_h = max(top_h_mm, bot_h_mm) + 6.0  # includes male dovetail tab protrusion
 
+    binding_hw_info: Dict[str, object] = {
+        "enabled": False,
+        "hole_count": 0,
+        "hole_positions_mm": [],
+        "hole_diameter_mm": 0.0,
+        "hole_edge_offset_mm": 0.0,
+        "hardware_split": False,
+        "part_names": [],
+        "clip_rails_on_spine": False,
+    }
+    if include_binding_hardware and spine_w_mm >= 8.5:
+        eff_page_h = float(page_h_mm) if page_h_mm is not None else max(40.0, cover_h_mm - 6.0)
+        eff_block_mm = float(text_block_mm) if text_block_mm is not None else max(4.0, spine_w_mm - 4.0)
+        hw = build_binding_hardware_parts(
+            outer_spine_w_mm=spine_w_mm,
+            page_h_mm=eff_page_h,
+            text_block_mm=eff_block_mm,
+            bed_x_mm=bed_x_mm,
+            bed_y_mm=bed_y_mm,
+            auto_split=auto_split_for_bed,
+        )
+        parts.update(hw["parts"])
+        binding_hw_info = {
+            "enabled": True,
+            "hole_count": hw["hole_count"],
+            "hole_positions_mm": hw["hole_positions_mm"],
+            "hole_diameter_mm": hw["hole_diameter_mm"],
+            "hole_edge_offset_mm": hw["hole_edge_offset_mm"],
+            "hardware_split": hw["hardware_split"],
+            "part_names": hw["part_names"],
+            "clip_rails_on_spine": True,
+        }
+
     hinge_extra = 9.0 if hinge_type == "filament_pin" else (10.0 if hinge_type == "living_flex" else 0.0)
     part_w_with_hinge = cover_w_mm + hinge_extra_per_board
     single_plate_w = 2 * cover_w_mm + spine_w_mm + 16.0 + hinge_extra
-    fits_single_plate = (not do_split) and (single_plate_w <= max_usable_x) and (cover_h_mm <= max_usable_y)
+    has_hw = bool(binding_hw_info["enabled"])
+    fits_single_plate = (not do_split) and (not has_hw) and (single_plate_w <= max_usable_x) and (cover_h_mm <= max_usable_y)
     fits_multi_plate = (part_w_with_hinge <= max_usable_x) and (max_part_h <= max_usable_y)
 
     total_vol_mm3 = 0.0
@@ -524,12 +592,13 @@ def build_complete_cover_assembly(
     est_g = round((total_vol_mm3 / 1000.0) * 1.24 * 0.62, 1)
     est_hours = round(max(0.6, est_g / 22.0 + (0.55 if do_split else 0.35)), 1)
 
+    hw_suffix = f" + Drill Jig & Inner Spine ({len(binding_hw_info['part_names'])} hw parts)" if has_hw else ""
     if fits_single_plate:
         status = "Fits uncut on 1 build plate!"
     elif do_split and fits_multi_plate:
-        status = f"Auto-split with hidden dovetails into 6 parts (each ≤ {part_w_with_hinge:.0f}×{max_part_h:.0f} mm — fits your bed!)"
+        status = f"Auto-split with hidden dovetails into 6 cover halves{hw_suffix} (each ≤ {part_w_with_hinge:.0f}×{max_part_h:.0f} mm — fits your bed!)"
     elif fits_multi_plate:
-        status = "Fits uncut as 3 parts (Front + Spine + Back)!"
+        status = f"Fits uncut: 3 cover parts{hw_suffix} ({len(parts)} plates)!"
     else:
         status = "Oversized for selected bed — enable Auto-Split or choose smaller trim/larger printer."
 
@@ -563,6 +632,7 @@ def build_complete_cover_assembly(
             "knuckles_preserved": bool(hinge_type == "filament_pin"),
             "max_piece_mm": f"{part_w_with_hinge:.1f} × {max_part_h:.1f} mm",
         },
+        "binding_hardware": binding_hw_info,
         "filament_pin_len_mm": round(cover_h_mm - 2.0, 1) if hinge_type == "filament_pin" else 0.0,
         "estimated_filament_g": est_g,
         "estimated_print_hours": est_hours,
@@ -572,5 +642,6 @@ def build_complete_cover_assembly(
             "art_style": art_style,
             "hinge_type": hinge_type,
             "is_split": do_split,
+            "includes_binding_hardware": has_hw,
         },
     }

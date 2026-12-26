@@ -137,6 +137,7 @@ class Cover3DRequest(BaseModel):
     art_depth_mm: float = Field(default=0.64, ge=0.4, le=1.6)
     include_spine_text: bool = True
     include_text_block_lip: bool = True
+    include_binding_hardware: bool = True
     auto_split_for_bed: bool = True
     split_clearance_mm: float = Field(default=0.20, ge=0.05, le=0.6)
     front_cover_data_url: Optional[str] = None
@@ -157,6 +158,7 @@ class Cover3DResponse(BaseModel):
     dimensions: Dict[str, float]
     bed_check: Dict[str, object]
     split_info: Dict[str, object] = Field(default_factory=dict)
+    binding_hardware: Dict[str, object] = Field(default_factory=dict)
     filament_hinge_pin_length_mm: float
     estimated_filament_g: float
     estimated_print_hours: float

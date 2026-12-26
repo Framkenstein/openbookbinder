@@ -33,6 +33,7 @@ def test_multicolor_3mf_valid_structure_and_bambu_extruders(tmp_path):
         art_depth_mm=0.64,
         art_style="flush_inlay",
         hinge_type="filament_pin",
+        include_binding_hardware=False,
         bed_x_mm=180.0,
         bed_y_mm=180.0,
     )
@@ -119,6 +120,7 @@ def test_digest_book_auto_splits_on_a1_mini_and_stays_uncut_on_large(tmp_path):
         spine_w_mm=20.0,
         art_style="flush_inlay",
         hinge_type="filament_pin",
+        include_binding_hardware=False,
         bed_x_mm=180.0,
         bed_y_mm=180.0,
         auto_split_for_bed=True,
@@ -165,6 +167,7 @@ def test_digest_book_auto_splits_on_a1_mini_and_stays_uncut_on_large(tmp_path):
         spine_w_mm=20.0,
         art_style="flush_inlay",
         hinge_type="filament_pin",
+        include_binding_hardware=False,
         bed_x_mm=256.0,
         bed_y_mm=256.0,
         auto_split_for_bed=True,
@@ -172,4 +175,106 @@ def test_digest_book_auto_splits_on_a1_mini_and_stays_uncut_on_large(tmp_path):
     assert large_asm["split_info"]["is_split"] is False
     assert large_asm["split_info"]["part_count"] == 3
     assert large_asm["bed_check"]["fits_multi_plate"] is True
+
+
+def test_binding_hardware_jig_and_inner_spine_uncut_and_split(tmp_path):
+    """Verify Paper Drill Jig + Slide-In Inner Spine Carrier generate with matched
+    Ø2.6 mm sewing holes, external 45° clip rails, and A1 mini auto-split support."""
+    book = get_seed_books()[0]
+    pal = book.cover_palette[:3]
+    f_lbl, _ = quantize_to_palette(render_front_cover(book, pal), pal, 48, 70, flip_x=False)
+    b_lbl, _ = quantize_to_palette(render_back_cover(book, pal), pal, 48, 70, flip_x=False)
+    s_lbl, _ = quantize_to_palette(render_spine_strip(book, pal), pal, 16, 70, flip_x=False)
+
+    # Uncut Pocket book (155 mm page height) -> 4 holes, 2 hardware parts (5 total plates)
+    asm = build_complete_cover_assembly(
+        front_labels=f_lbl,
+        back_labels=b_lbl,
+        spine_labels=s_lbl,
+        cover_w_mm=108.0,
+        cover_h_mm=161.0,
+        spine_w_mm=16.0,
+        art_style="raised_relief",
+        hinge_type="filament_pin",
+        include_binding_hardware=True,
+        page_h_mm=155.0,
+        text_block_mm=12.0,
+        bed_x_mm=180.0,
+        bed_y_mm=180.0,
+    )
+    hw = asm["binding_hardware"]
+    assert hw["enabled"] is True
+    assert hw["hole_count"] == 4
+    assert hw["hole_diameter_mm"] == 2.6
+    assert hw["hole_edge_offset_mm"] == 4.5
+    assert hw["hardware_split"] is False
+    assert hw["clip_rails_on_spine"] is True
+    assert "inner_spine_carrier" in asm["parts"]
+    assert "paper_drill_jig" in asm["parts"]
+    assert asm["bed_check"]["fits_single_plate"] is False
+
+    # Confirm rail Z height rises above shell_t=2.4 on the external spine AND accent text
+    # sits strictly on the outer PEI face (Z <= art_depth_mm=0.64) so rails never cover the title!
+    spine_zmax = max(float(m.bounds[1][2]) for m in asm["parts"]["spine"].values())
+    assert spine_zmax >= 5.5
+    for slot_idx, mesh in asm["parts"]["spine"].items():
+        if slot_idx != 0:
+            assert float(mesh.bounds[1][2]) <= 0.70
+
+    # Export .3mf and verify all 5 named objects exist
+    out_3mf = tmp_path / "alice_with_binding_hw.3mf"
+    write_multicolor_3mf(
+        out_path=out_3mf,
+        parts=asm["parts"],
+        palette_hex=pal,
+        palette_names=["Dark", "Accent", "Cream"],
+        title=book.title,
+        cover_w_mm=108.0,
+        spine_w_mm=16.0,
+        bed_x_mm=180.0,
+        fits_single_plate=False,
+    )
+    with zipfile.ZipFile(out_3mf, "r") as zf:
+        ms_text = zf.read("Metadata/model_settings.config").decode("utf-8")
+        for expected in (
+            "OBB_front_cover",
+            "OBB_spine",
+            "OBB_back_cover",
+            "OBB_inner_spine_carrier",
+            "OBB_paper_drill_jig",
+        ):
+            assert expected in ms_text
+
+    # Split Digest book on A1 mini (215.9 mm page height) -> 6 holes, 4 split hw parts (10 total)
+    split_asm = build_complete_cover_assembly(
+        front_labels=f_lbl,
+        back_labels=b_lbl,
+        spine_labels=s_lbl,
+        cover_w_mm=142.7,
+        cover_h_mm=221.9,
+        spine_w_mm=20.0,
+        art_style="raised_relief",
+        hinge_type="filament_pin",
+        include_binding_hardware=True,
+        page_h_mm=215.9,
+        text_block_mm=16.0,
+        bed_x_mm=180.0,
+        bed_y_mm=180.0,
+        auto_split_for_bed=True,
+    )
+    shw = split_asm["binding_hardware"]
+    assert shw["enabled"] is True
+    assert shw["hole_count"] == 6
+    assert shw["hardware_split"] is True
+    for k in (
+        "inner_spine_carrier_bottom",
+        "inner_spine_carrier_top",
+        "paper_drill_jig_bottom",
+        "paper_drill_jig_top",
+    ):
+        assert k in split_asm["parts"]
+        mesh = split_asm["parts"][k][0]
+        assert len(mesh.faces) > 50
+        assert float(mesh.bounds[1][1] - mesh.bounds[0][1]) <= 120.0
+
 

@@ -394,16 +394,22 @@ def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
         back_labels, back_prev = quantize_to_palette(back_img, palette_hex, grid_w, grid_h, flip_x=flip_face_down)
 
     if req.include_spine_text:
+        flip_spine_x = bool(
+            flip_face_down or (req.include_binding_hardware and spine_info.outer_spine_width_mm >= 8.5)
+        )
         spine_labels, spine_prev = render_exact_print_labels(
             book, "spine", palette_hex, (spine_grid_w, grid_h),
             cover_mode=req.cover_mode, num_colors=req.num_colors,
-            title_override=req.spine_title_override, flip_x=flip_face_down,
+            title_override=req.spine_title_override, flip_x=flip_spine_x,
         )
+        if flip_spine_x:
+            spine_prev = spine_prev.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
     else:
         import numpy as np
         spine_labels = np.zeros((grid_h, spine_grid_w), dtype=np.uint8)
         spine_prev = Image.new("RGB", (spine_grid_w, grid_h), palette_hex[0])
 
+    trim_cfg = TRIM_PRESETS.get(req.trim_id) or TRIM_PRESETS["pocket_a1mini"]
     assembly = build_complete_cover_assembly(
         front_labels=front_labels,
         back_labels=back_labels,
@@ -416,6 +422,9 @@ def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
         art_style=req.art_style,
         hinge_type=req.hinge_type,
         include_text_block_lip=req.include_text_block_lip,
+        include_binding_hardware=req.include_binding_hardware,
+        page_h_mm=trim_cfg["page_h_mm"],
+        text_block_mm=spine_info.text_block_thickness_mm,
         bg_slot=0,
         bed_x_mm=printer["bed_x_mm"],
         bed_y_mm=printer["bed_y_mm"],
@@ -461,6 +470,14 @@ def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
         f"- Layer Height: 0.16 mm (0.20 mm first layer)\n"
         f"- Wall Loops: 3 | Infill: 20% Gyroid | Supports: NONE\n"
         f"- {'Hinge Pins: Cut 2 straight pieces of 1.75 mm filament to ' + str(assembly['filament_pin_len_mm']) + ' mm.' if req.hinge_type == 'filament_pin' else 'Attach spine & boards using cloth/PVA/TPU hinge.'}\n"
+        + (
+            f"- No-Glue Binding Hardware: {assembly['binding_hardware']['hole_count']} matching "
+            f"Ø{assembly['binding_hardware']['hole_diameter_mm']} mm holes ({assembly['binding_hardware']['hole_edge_offset_mm']} mm from spine edge). "
+            f"Clamp pages inside OBB_paper_drill_jig, drill/awl straight through, sew onto OBB_inner_spine_carrier "
+            f"with waxed cord (knot sits inside recessed underside groove), then slide carrier down into OBB_spine's 45° clip rails!\n"
+            if assembly["binding_hardware"].get("enabled")
+            else ""
+        )
     )
 
     bundle_zip = job_dir / f"OBB_{safe_slug}_Bundle.zip"
@@ -489,6 +506,15 @@ def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
         if req.hinge_type == "filament_pin"
         else "Flex / Glue Spine: Press your glued text block into the inner spine cradle and weight flat for 1 hour."
     )
+    if assembly["binding_hardware"].get("enabled"):
+        hw = assembly["binding_hardware"]
+        tips.append(
+            f"No-Glue Sewn Binding Hardware Included ({hw['hole_count']} × Ø{hw['hole_diameter_mm']} mm holes): "
+            f"OBB_spine prints title face-down so text sits on the OUTSIDE while the 45° clip rails face INWARD toward the pages! "
+            f"1) Clamp your paper stack in OBB_paper_drill_jig and drill/awl straight through the guide bores ({hw['hole_edge_offset_mm']} mm from spine edge). "
+            f"2) Sew pages onto OBB_inner_spine_carrier with waxed cord (knot hides in the underside groove!). "
+            f"3) Slide the carrier down into OBB_spine's 45° retention rails until it seats on the bottom stop — zero glue & swappable covers!"
+        )
     tips.append(str(assembly["bed_check"]["status"]))
 
     return Cover3DResponse(
@@ -504,6 +530,7 @@ def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
         dimensions=assembly["dimensions"],
         bed_check=assembly["bed_check"],
         split_info=assembly["split_info"],
+        binding_hardware=assembly["binding_hardware"],
         filament_hinge_pin_length_mm=float(assembly["filament_pin_len_mm"]),
         estimated_filament_g=float(assembly["estimated_filament_g"]),
         estimated_print_hours=float(assembly["estimated_print_hours"]),

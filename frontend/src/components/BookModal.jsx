@@ -70,6 +70,7 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
   const [paletteId, setPaletteId] = useState('');
   const [artStyle, setArtStyle] = useState('raised_relief');
   const [hingeType, setHingeType] = useState('filament_pin');
+  const [includeBindingHardware, setIncludeBindingHardware] = useState(true);
   const [includeSpineText, setIncludeSpineText] = useState(true);
   const [spineTitleOverride, setSpineTitleOverride] = useState(book.title);
   const [customFrontUrl, setCustomFrontUrl] = useState(null);
@@ -180,6 +181,7 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
         hinge_type: hingeType,
         include_spine_text: includeSpineText,
         include_text_block_lip: true,
+        include_binding_hardware: includeBindingHardware,
         auto_split_for_bed: autoSplitForBed,
         front_cover_data_url: customFrontUrl,
         back_cover_data_url: customBackUrl,
@@ -697,6 +699,11 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
                           Slot {i + 1}: {coverResult.palette_names[i]}
                         </span>
                       ))}
+                      {coverResult.binding_hardware?.enabled && (
+                        <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[#38B884]/15 border border-[#38B884]/40 text-[10px] font-semibold text-[#66E0AE]">
+                          Drill Jig + Inner Spine ({coverResult.binding_hardware.hole_count} × Ø{coverResult.binding_hardware.hole_diameter_mm} mm • {coverResult.binding_hardware.part_names?.length || 2} hw plates)
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap gap-2">
@@ -787,6 +794,15 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
                         className="accent-[#E5A93C]"
                       />
                       Auto-cut tall normal-size books (Digest / A5) with hidden dovetail joints so they fit small beds
+                    </label>
+                    <label className="flex items-center gap-2 text-[11px] text-[#66E0AE] pt-0.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={includeBindingHardware}
+                        onChange={(e) => setIncludeBindingHardware(e.target.checked)}
+                        className="accent-[#38B884]"
+                      />
+                      Include Paper Drill Jig &amp; Slide-In Inner Spine (no-glue sewn binding + matching Ø2.6 mm holes)
                     </label>
                   </div>
 

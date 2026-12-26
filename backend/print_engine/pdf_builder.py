@@ -349,7 +349,8 @@ def _render_assembly_guide_pdf(
         f"• Duplex Mode: {'MANUAL — Print _Fronts.pdf first, flip stack along SHORT edge, then print _Backs_Reversed.pdf.' if duplex_mode == 'manual' else 'AUTO-DUPLEX — Print single PDF, flip on SHORT edge (tablet/landscape flip).'}",
         "• Trim along the faint corner crop ticks with a ruler + craft knife or guillotine (if using Pocket / Square trim).",
         "• Fold each sheet in half cleanly (crease firmly with a bone folder or card edge).",
-        "• Stack sheets into signatures, square the spine edge flat on a table, clamp with binder clips, and brush 2 thin coats of PVA/white glue along the spine edge (let dry 45 min).",
+        "• Stack sheets into signatures, square the spine edge flat on a table, and clamp with two binder clips.",
+        "• Drop OBB_paper_drill_jig (included in your .3mf!) over the corner of the stack and drill/awl straight through every Ø2.6 mm guide hole (4.5 mm from spine edge). Optional: add a thin coat of PVA glue later if desired.",
     ]
     for st in steps_paper:
         c.drawString(18 * mm, y, st[:108])
@@ -384,8 +385,8 @@ def _render_assembly_guide_pdf(
     steps_asm = [
         "• Align Front Cover knuckles to the left side of the Spine knuckles and push one straight piece of 1.75 mm PLA/PETG filament through the hinge bore (snip flush + tiny dot of CA glue on end).",
         "• Repeat on the right side for the Back Cover.",
-        "• Apply a thin bead of PVA or flexible craft glue inside the Spine cradle (and endpaper recess if desired).",
-        "• Press the glued paper text block snugly into the 3D Spine channel, close the covers flat, weight with two heavy books for 1 hour, and admire your custom heirloom book!",
+        "• Sew the drilled text block onto OBB_inner_spine_carrier using waxed linen cord (knot hides flush inside the recessed underside groove of the carrier).",
+        "• Slide the sewn OBB_inner_spine_carrier straight down into OBB_spine's inward 45° clip rails until it seats flush against the bottom stop — zero glue needed and covers stay swappable! (Or glue optionally for a permanent bond.)",
     ]
     for st in steps_asm:
         c.drawString(18 * mm, y, st[:108])

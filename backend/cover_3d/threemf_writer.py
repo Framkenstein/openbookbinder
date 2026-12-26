@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import uuid
 import zipfile
 from pathlib import Path
@@ -180,11 +181,11 @@ def write_multicolor_3mf(
         }
         center_parts = True
     else:
-        # Match Bambu Studio's multi-plate 2-column grid so EVERY plate thumbnail & camera renders cleanly!
-        cols = 2
+        # Match Bambu Studio's multi-plate grid (2 cols for <=4, 3 cols for 5..9, 4 cols for 10+)
+        ordered_names = list(parts.keys())
+        cols = max(2, int(math.ceil(math.sqrt(len(ordered_names)))))
         stride_x = max(bed_x_mm * 1.2, cover_w_mm + 40.0)
         stride_y = max(bed_x_mm * 1.2, cover_w_mm + 40.0)
-        ordered_names = list(parts.keys())
         layout = {
             name: ((idx % cols) * stride_x, -(idx // cols) * stride_y)
             for idx, name in enumerate(ordered_names)
