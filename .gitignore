@@ -21,6 +21,7 @@ data/exports/
 data/covers/
 data/texts/
 *.gcode
+result.json
 
 # Environment & editors
 .env
