@@ -6,7 +6,7 @@ export default function Hero({ book, onOpenBook }) {
   const pop = book.popularity;
 
   return (
-    <section className="relative w-full min-h-[74vh] lg:min-h-[82vh] flex items-end overflow-hidden pt-20">
+    <section className="relative w-full flex items-center overflow-hidden pt-20 pb-10 lg:pt-24 lg:pb-12">
       {/* Ambient blurred cover backdrop */}
       <div
         className="absolute inset-0 bg-cover bg-center scale-110 opacity-45 blur-xl"
@@ -17,7 +17,7 @@ export default function Hero({ book, onOpenBook }) {
       />
       <div className="hero-vignette absolute inset-0" />
 
-      <div className="relative z-10 max-w-[1440px] w-full mx-auto px-4 sm:px-8 pb-12 lg:pb-16 grid lg:grid-cols-12 gap-8 items-end">
+      <div className="relative z-10 max-w-[1440px] w-full mx-auto px-4 sm:px-8 grid lg:grid-cols-12 gap-8 items-center">
         <div className="lg:col-span-7 space-y-5">
           {/* Badges */}
           <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">

@@ -155,7 +155,7 @@ export default function App() {
             <Hero book={hero} onOpenBook={handleOpenBook} />
 
             {/* How It Works Strip */}
-            <section className="max-w-[1440px] mx-auto px-4 sm:px-8 -mt-4 mb-6 relative z-20">
+            <section className="max-w-[1440px] mx-auto px-4 sm:px-8 mt-2 mb-6 relative z-20">
               <div className="grid sm:grid-cols-3 gap-3 p-4 rounded-2xl bg-[#14161D]/90 backdrop-blur border border-[#272B38] shadow-2xl">
                 <div className="flex items-start gap-3">
                   <div className="p-2 rounded-xl bg-[#38B884]/15 text-[#66E0AE]">
