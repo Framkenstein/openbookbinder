@@ -30,6 +30,12 @@ from backend.catalog.artwork_fetcher import (
     extract_best_print_palette,
     get_bespoke_artwork,
 )
+from backend.catalog.cover_storage import (
+    download_remote_cover_sync,
+    has_remote_cover,
+    sync_remote_manifest,
+    upload_bespoke_cover,
+)
 from backend.config import COVERS_DIR
 from backend.models import BookRecord
 
@@ -142,35 +148,48 @@ def save_bespoke_image_bytes(book_id: str, raw_bytes: bytes) -> Path:
     return out
 
 
-async def generate_bespoke_cover_for_book(
+async def generate_and_persist_cover_for_book(
     book: BookRecord,
     timeout: float = 45.0,
-) -> Tuple[str, str]:
-    """Generate and cache a unique 3-color bespoke cover for `book` via Gemini API.
+) -> Dict[str, object]:
+    """Generate a unique 3-color bespoke cover and persist it to permanent storage.
 
-    Returns `(status, detail)` where `status` is one of:
-    - `"cached"` (already existed)
-    - `"generated"` (newly generated & saved)
-    - `"needs_api_key"` (no GEMINI_API_KEY configured)
-    - `"error"` (API error / rate limit / capacity)
+    Returns a dict with keys: `status`, `detail`, `persisted`, `persistence_detail`.
     """
     existing = get_bespoke_artwork(book.id)
     if existing is not None:
-        return "cached", str(existing)
+        return {"status": "cached", "detail": str(existing), "persisted": True, "persistence_detail": "local"}
+
+    # Check if another instance/previous deploy already saved this cover permanently!
+    sync_remote_manifest()
+    if has_remote_cover(book.id):
+        pulled = download_remote_cover_sync(book.id)
+        if pulled is not None:
+            return {"status": "cached", "detail": str(pulled), "persisted": True, "persistence_detail": "remote"}
 
     api_key = _get_api_key()
     if not api_key:
-        return "needs_api_key", "Set GEMINI_API_KEY from https://aistudio.google.com/apikey"
+        return {
+            "status": "needs_api_key",
+            "detail": "Set GEMINI_API_KEY from https://aistudio.google.com/apikey",
+            "persisted": False,
+            "persistence_detail": "",
+        }
 
     lock = _book_lock(book.id)
     if not lock.acquire(blocking=False):
-        return "error", "Cover generation already in progress for this book"
+        return {
+            "status": "error",
+            "detail": "Cover generation already in progress for this book",
+            "persisted": False,
+            "persistence_detail": "",
+        }
 
     try:
         # Re-check after acquiring lock
         existing = get_bespoke_artwork(book.id)
         if existing is not None:
-            return "cached", str(existing)
+            return {"status": "cached", "detail": str(existing), "persisted": True, "persistence_detail": "local"}
 
         model = _get_model()
         prompt = build_cover_prompt(book)
@@ -184,7 +203,12 @@ async def generate_bespoke_cover_for_book(
 
         if resp.status_code != 200:
             msg = resp.text[:240]
-            return "error", f"Gemini API HTTP {resp.status_code}: {msg}"
+            return {
+                "status": "error",
+                "detail": f"Gemini API HTTP {resp.status_code}: {msg}",
+                "persisted": False,
+                "persistence_detail": "",
+            }
 
         data = resp.json()
         img_b64 = None
@@ -198,12 +222,32 @@ async def generate_bespoke_cover_for_book(
                 break
 
         if not img_b64:
-            return "error", "Gemini response did not contain an image payload"
+            return {
+                "status": "error",
+                "detail": "Gemini response did not contain an image payload",
+                "persisted": False,
+                "persistence_detail": "",
+            }
 
         raw_bytes = base64.b64decode(img_b64)
         saved_path = save_bespoke_image_bytes(book.id, raw_bytes)
-        return "generated", str(saved_path)
+        persisted, p_detail = await upload_bespoke_cover(book.id, saved_path.read_bytes())
+        return {
+            "status": "generated",
+            "detail": str(saved_path),
+            "persisted": persisted,
+            "persistence_detail": p_detail,
+        }
     except Exception as exc:
-        return "error", str(exc)[:240]
+        return {"status": "error", "detail": str(exc)[:240], "persisted": False, "persistence_detail": ""}
     finally:
         lock.release()
+
+
+async def generate_bespoke_cover_for_book(
+    book: BookRecord,
+    timeout: float = 45.0,
+) -> Tuple[str, str]:
+    """Backwards-compatible tuple wrapper returning `(status, detail)`."""
+    res = await generate_and_persist_cover_for_book(book, timeout=timeout)
+    return str(res["status"]), str(res["detail"])

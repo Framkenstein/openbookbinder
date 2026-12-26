@@ -35,7 +35,7 @@ function ScoreBar({ label, value, max, color = '#E5A93C' }) {
   );
 }
 
-export default function BookModal({ book, initialTab = 'overview', config, onClose }) {
+export default function BookModal({ book, initialTab = 'overview', config, onCoverGenerated, onClose }) {
   const [tab, setTab] = useState(initialTab);
 
   // Shared print <-> 3D synced book specs
@@ -82,7 +82,7 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
   const [coverResult, setCoverResult] = useState(null);
   const [coverError, setCoverError] = useState('');
   const [dynamicCoverUrl, setDynamicCoverUrl] = useState(book.cover_url);
-  const [genCoverState, setGenCoverState] = useState(''); // '' | 'loading' | 'done' | 'error'
+  const [genCoverState, setGenCoverState] = useState(''); // '' | 'loading' | 'saved' | 'temp'
 
   const printers = config?.printers || [];
   const papers = config?.papers || [];
@@ -151,7 +151,8 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
         if (!active) return;
         if ((res.status === 'generated' || res.status === 'cached') && res.cover_url) {
           setDynamicCoverUrl(res.cover_url);
-          setGenCoverState(res.status === 'generated' ? 'done' : '');
+          if (onCoverGenerated) onCoverGenerated(book.id, res.cover_url);
+          setGenCoverState(res.status === 'generated' ? (res.persisted ? 'saved' : 'temp') : '');
         } else {
           setGenCoverState('');
         }
@@ -333,9 +334,14 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
                       <Loader2 className="w-3 h-3 animate-spin" /> Generating unique 3-color cover...
                     </div>
                   )}
-                  {genCoverState === 'done' && (
-                    <div className="absolute bottom-2 inset-x-2 px-2.5 py-1 rounded-lg bg-[#38B884]/85 text-[10px] font-bold text-[#0B0C10] text-center">
-                      Custom cover created!
+                  {genCoverState === 'saved' && (
+                    <div className="absolute bottom-2 inset-x-2 px-2.5 py-1 rounded-lg bg-[#38B884]/90 text-[10px] font-bold text-[#0B0C10] text-center">
+                      Custom cover saved permanently!
+                    </div>
+                  )}
+                  {genCoverState === 'temp' && (
+                    <div className="absolute bottom-2 inset-x-2 px-2.5 py-1 rounded-lg bg-[#E5A93C]/90 text-[10px] font-bold text-[#0B0C10] text-center">
+                      Generated (add GITHUB_COVERS_TOKEN to persist)
                     </div>
                   )}
                 </div>

@@ -75,6 +75,15 @@ export default function App() {
     setModalTab(initialTab);
   };
 
+  const handleCoverGenerated = (bookId, newCoverUrl) => {
+    if (!newCoverUrl) return;
+    const patch = (b) => (b && b.id === bookId ? { ...b, cover_url: newCoverUrl } : b);
+    setHero((h) => patch(h));
+    setShelves((prev) => prev.map((s) => ({ ...s, books: (s.books || []).map(patch) })));
+    setFilteredBooks((prev) => (prev ? prev.map(patch) : prev));
+    setSelectedBook((prev) => patch(prev));
+  };
+
   return (
     <div className="min-h-screen bg-[#0B0C10] text-[#F5F1E8] flex flex-col">
       <Navbar
@@ -206,9 +215,11 @@ export default function App() {
 
       {selectedBook && (
         <BookModal
+          key={selectedBook.id}
           book={selectedBook}
           initialTab={modalTab}
           config={config}
+          onCoverGenerated={handleCoverGenerated}
           onClose={() => setSelectedBook(null)}
         />
       )}

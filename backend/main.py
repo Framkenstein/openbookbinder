@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import uuid
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -29,8 +30,18 @@ from backend.catalog.artwork_fetcher import (
 )
 from backend.catalog.cover_art_generator import (
     check_rate_limit,
-    generate_bespoke_cover_for_book,
+    generate_and_persist_cover_for_book,
     is_auto_gen_configured,
+)
+from backend.catalog.cover_storage import (
+    download_remote_cover_sync,
+    get_remote_cover_sha,
+    get_storage_branch,
+    get_storage_repo,
+    has_remote_cover,
+    is_persistent_storage_configured,
+    remote_cover_count,
+    sync_remote_manifest,
 )
 from backend.catalog.popularity import compute_shelf_weights, score_and_sort_books
 from backend.catalog.sources import CatalogStore, fetch_librivox_audiobook, search_gutendex
@@ -81,6 +92,20 @@ app.add_middleware(
 catalog = CatalogStore()
 
 
+def _decorate_cover_url(book: BookRecord) -> BookRecord:
+    """Append deterministic `?bg=<sha>` when a persisted remote cover exists so browsers refresh."""
+    sha = get_remote_cover_sha(book.id)
+    if not sha or not book.cover_url or f"bg={sha}" in book.cover_url:
+        return book
+    sep = "&" if "?" in book.cover_url else "?"
+    return book.model_copy(update={"cover_url": f"{book.cover_url}{sep}bg={sha}"})
+
+
+@app.on_event("startup")
+def _warm_remote_cover_manifest() -> None:
+    threading.Thread(target=sync_remote_manifest, daemon=True).start()
+
+
 @app.get("/api/health")
 def health() -> Dict[str, object]:
     return {
@@ -100,6 +125,10 @@ def get_config() -> Dict[str, object]:
         "trims": list(TRIM_PRESETS.values()),
         "filament_palettes": FILAMENT_PALETTES,
         "auto_cover_gen": is_auto_gen_configured(),
+        "cover_persistence": is_persistent_storage_configured(),
+        "cover_storage_backend": "github_branch",
+        "cover_storage_target": f"{get_storage_repo()}@{get_storage_branch()}",
+        "remote_covers_count": remote_cover_count(),
     }
 
 
@@ -141,7 +170,7 @@ async def list_books(
             or any(ql in g.lower() for g in b.genres)
             or ql in b.description.lower()
         ]
-    return books[offset : offset + limit]
+    return [_decorate_cover_url(b) for b in books[offset : offset + limit]]
 
 
 @app.get("/api/shelves")
@@ -205,8 +234,11 @@ def get_shelves() -> Dict[str, object]:
         ),
     ]
     return {
-        "hero": all_sorted[0] if all_sorted else None,
-        "shelves": [s.model_dump() for s in shelves],
+        "hero": _decorate_cover_url(all_sorted[0]) if all_sorted else None,
+        "shelves": [
+            s.model_copy(update={"books": [_decorate_cover_url(b) for b in s.books]}).model_dump()
+            for s in shelves
+        ],
         "total_books": len(all_sorted),
     }
 
@@ -216,7 +248,7 @@ def get_book(book_id: str) -> BookRecord:
     book = catalog.get(book_id)
     if not book:
         raise HTTPException(status_code=404, detail=f"Book '{book_id}' not found")
-    return book
+    return _decorate_cover_url(book)
 
 
 @app.get("/api/books/{book_id}/audiobook")
@@ -257,6 +289,11 @@ def get_cover_png(
     if face == "front":
         import os
 
+        # If a persisted cover exists on the GitHub asset branch but this container
+        # restarted with an empty disk, pull it once before checking/rendering COVERS_DIR.
+        if get_bespoke_artwork(book.id) is None and has_remote_cover(book.id):
+            download_remote_cover_sync(book.id)
+
         full_target = COVERS_DIR / f"{book.id}_front_{mode}_{colors}.png"
         thumb_target = COVERS_DIR / f"{book.id}_front_{mode}_{colors}_t.webp"
 
@@ -290,7 +327,7 @@ def get_cover_png(
 
 @app.post("/api/books/{book_id}/generate_cover")
 async def generate_book_cover_endpoint(book_id: str, request: Request) -> Dict[str, object]:
-    """Generate a unique bespoke 3-color cover on click (cached forever once built!)."""
+    """Generate a unique bespoke 3-color cover on click and save it permanently."""
     import time
 
     book = catalog.get(book_id)
@@ -301,13 +338,26 @@ async def generate_book_cover_endpoint(book_id: str, request: Request) -> Dict[s
             "status": "cached",
             "book_id": book.id,
             "has_bespoke_cover": True,
-            "cover_url": book.cover_url,
+            "persisted": True,
+            "cover_url": _decorate_cover_url(book).cover_url,
         }
+    sync_remote_manifest()
+    if has_remote_cover(book.id):
+        pulled = download_remote_cover_sync(book.id)
+        if pulled is not None:
+            return {
+                "status": "cached",
+                "book_id": book.id,
+                "has_bespoke_cover": True,
+                "persisted": True,
+                "cover_url": _decorate_cover_url(book).cover_url,
+            }
     if not is_auto_gen_configured():
         return {
             "status": "needs_api_key",
             "book_id": book.id,
             "has_bespoke_cover": False,
+            "persisted": False,
             "message": "Set GEMINI_API_KEY (free tier at https://aistudio.google.com/apikey) in Render env vars to enable automatic on-click unique covers.",
         }
     xff = request.headers.get("x-forwarded-for", "")
@@ -315,21 +365,30 @@ async def generate_book_cover_endpoint(book_id: str, request: Request) -> Dict[s
     if not check_rate_limit(client_ip, max_per_min=6):
         raise HTTPException(status_code=429, detail="Too many cover generations per minute — please wait a moment.")
 
-    status, detail = await generate_bespoke_cover_for_book(book)
+    res = await generate_and_persist_cover_for_book(book)
+    status = str(res["status"])
+    detail = str(res["detail"])
+    persisted = bool(res["persisted"])
+    p_detail = str(res["persistence_detail"])
     if status == "generated":
-        ts = int(time.time())
-        sep = "&" if (book.cover_url and "?" in book.cover_url) else "?"
-        new_url = f"{book.cover_url}{sep}g={ts}" if book.cover_url else f"/api/books/{book.id}/cover/front.png?g={ts}"
+        decorated = _decorate_cover_url(book).cover_url or f"/api/books/{book.id}/cover/front.png"
+        if not get_remote_cover_sha(book.id):
+            ts = int(time.time())
+            sep = "&" if "?" in decorated else "?"
+            decorated = f"{decorated}{sep}g={ts}"
         return {
             "status": "generated",
             "book_id": book.id,
             "has_bespoke_cover": True,
-            "cover_url": new_url,
+            "persisted": persisted,
+            "persistence_message": None if persisted else p_detail,
+            "cover_url": decorated,
         }
     return {
         "status": status,
         "book_id": book.id,
         "has_bespoke_cover": status == "cached",
+        "persisted": persisted,
         "message": detail,
     }
 

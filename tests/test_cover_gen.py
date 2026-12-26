@@ -63,3 +63,37 @@ def test_generate_cover_cached_and_needs_key(monkeypatch):
     assert r2.status_code == 200
     assert r2.json()["status"] == "needs_api_key"
     assert r2.json()["has_bespoke_cover"] is False
+    assert r2.json()["persisted"] is False
+
+
+def test_cover_storage_manifest_and_url_decoration(monkeypatch):
+    from backend.catalog import cover_storage
+    from backend.main import _decorate_cover_url, catalog
+
+    parsed = cover_storage._parse_tree_entries({
+        "tree": [
+            {"path": "README.md", "type": "blob", "sha": "aaaaaa111"},
+            {"path": "bespoke_art/gb-9999.jpg", "type": "blob", "sha": "abcdef123456"},
+            {"path": "bespoke_art/notes.txt", "type": "blob", "sha": "999999"},
+        ]
+    })
+    assert parsed == {"gb-9999": "abcdef"}
+
+    book = catalog.all_books()[0]
+    cover_storage.set_remote_cover_entry(book.id, "f00bar99")
+    try:
+        dec = _decorate_cover_url(book)
+        assert "bg=f00bar" in dec.cover_url
+        assert cover_storage.has_remote_cover(book.id) is True
+        # No double append when decorated twice
+        dec2 = _decorate_cover_url(dec)
+        assert dec2.cover_url.count("bg=f00bar") == 1
+    finally:
+        with cover_storage._MANIFEST_LOCK:
+            cover_storage._REMOTE_COVERS.pop(book.id, None)
+
+    monkeypatch.delenv("GITHUB_COVERS_TOKEN", raising=False)
+    assert cover_storage.is_persistent_storage_configured() is False
+    ok, msg = asyncio.run(cover_storage.upload_bespoke_cover("gb-9999", b"fake"))
+    assert ok is False
+    assert "GITHUB_COVERS_TOKEN" in msg
