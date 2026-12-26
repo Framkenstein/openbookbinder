@@ -205,7 +205,10 @@ def test_binding_hardware_jig_and_inner_spine_uncut_and_split(tmp_path):
     hw = asm["binding_hardware"]
     assert hw["enabled"] is True
     assert hw["hole_count"] == 4
-    assert hw["hole_diameter_mm"] == 2.6
+    assert hw["row_count"] >= 2
+    assert hw["total_holes"] == hw["row_count"] * hw["hole_count"]
+    assert hw["hole_diameter_mm"] in (2.0, 2.6)
+    assert hw["jig_hole_diameter_mm"] == 2.6
     assert hw["hole_edge_offset_mm"] == 4.5
     assert hw["hardware_split"] is False
     assert hw["clip_rails_on_spine"] is True
@@ -352,6 +355,30 @@ def test_default_flush_inlay_and_page_estimate_api():
     assert r_digest.status_code == 200
     d_d = r_digest.json()
     assert d_d["page_count"] < d_p["page_count"]
+
+
+def test_multirow_inner_spine_carrier_scales_with_book_thickness():
+    """Thick novels (Frankenstein 364 pp Pocket, 29.3 mm spine) must get 5–10
+    parallel signature hole rows across the inner spine carrier."""
+    from backend.cover_3d.binding_hardware import build_binding_hardware_parts
+
+    thin = build_binding_hardware_parts(outer_spine_w_mm=10.0, page_h_mm=155.0, text_block_mm=6.2, signature_count=2)
+    assert thin["row_count"] == 1
+    assert thin["total_holes"] == 4
+
+    med = build_binding_hardware_parts(outer_spine_w_mm=16.5, page_h_mm=155.0, text_block_mm=12.7, signature_count=8)
+    assert 3 <= med["row_count"] <= 4
+    assert med["total_holes"] == med["row_count"] * 4
+
+    frank = build_binding_hardware_parts(outer_spine_w_mm=29.3, page_h_mm=155.0, text_block_mm=25.5, signature_count=23)
+    assert 5 <= frank["row_count"] <= 10
+    assert frank["total_holes"] == frank["row_count"] * 4
+    assert len(frank["row_positions_mm"]) == frank["row_count"]
+    # Verify spacing between neighboring rows leaves >= 1.15 mm solid wall!
+    xs = sorted(frank["row_positions_mm"])
+    for a, b in zip(xs, xs[1:]):
+        assert (b - a) >= 3.15
+
 
 
 

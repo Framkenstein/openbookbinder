@@ -736,7 +736,7 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
                       ))}
                       {coverResult.binding_hardware?.enabled && (
                         <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[#38B884]/15 border border-[#38B884]/40 text-[10px] font-semibold text-[#66E0AE]">
-                          Drill Jig + Inner Spine ({coverResult.binding_hardware.hole_count} × Ø{coverResult.binding_hardware.hole_diameter_mm} mm • {coverResult.binding_hardware.part_names?.length || 2} hw plates)
+                          Drill Jig + Inner Spine ({coverResult.binding_hardware.row_count || 1} rows × {coverResult.binding_hardware.hole_count} = {coverResult.binding_hardware.total_holes || coverResult.binding_hardware.hole_count} holes • {coverResult.binding_hardware.part_names?.length || 2} hw plates)
                         </span>
                       )}
                     </div>

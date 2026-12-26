@@ -3,14 +3,19 @@
 Turns DIY paper-to-3D-cover binding into a **clean, zero-glue, repeatable hardware system**:
 1. **Paper Drilling & Sewing Jig (`paper_drill_jig`)** — L-shaped corner alignment
    cradle with Ø2.6 mm bushing guide holes placed 4.5 mm from the spine edge so you can
-   clamp your printed paper stack, drill/awl straight through dead square, and match the
-   Inner Spine Carrier to <0.1 mm.
-2. **Slide-In Internal Spine Carrier (`inner_spine_carrier`)** — Hidden single-color
-   binding spine with:
-   - Exact matching Ø2.6 mm sewing holes aligned 1:1 to the Paper Drilling Jig
-   - Recessed underside knot/thread channel (0.9 mm deep) so waxed cord sits 100% flush
+   split a thick book into easy-to-fold signature packets, drop each packet in, and
+   drill/awl straight through dead square matching the Inner Spine Carrier to <0.1 mm.
+2. **Multi-Row Slide-In Internal Spine Carrier (`inner_spine_carrier`)** — Hidden
+   single-color binding spine with:
+   - **Parallel rows ("layers") of sewing holes across the spine width** (automatically
+     scaled from 1 row on thin pamphlets up to 5–10 rows on full novels!) so you can
+     fold books in manageable packets instead of one giant 100-sheet stack.
+   - Matching Ø2.0 mm (multi-row) / Ø2.6 mm (single-row) holes aligned 1:1 to the
+     Paper Drilling Jig along Y.
+   - Dedicated **0.9 mm recessed underside knot channel under every hole row** (2.2 mm
+     bridge span — prints support-free with zero sagging) so waxed cord knots sit flush.
    - Dual 45° chamfered locking flanges that slide snugly into the External Colored
-     Spine's matching dovetail retention rails (0.25–0.30 mm print clearance)
+     Spine's matching dovetail retention rails (0.25–0.30 mm print clearance).
 3. **External Spine Retention Rails** — Support-free 45° chamfered inward clip rails
    integrated inside `OBB_spine` with a closed bottom end-stop so the sewn text block
    slides in from the top, locks cleanly without glue, and stays swappable!
@@ -36,6 +41,49 @@ def compute_sewing_hole_positions(page_h_mm: float) -> List[float]:
     return [round(margin + i * span / float(n_holes - 1), 2) for i in range(n_holes)]
 
 
+def compute_signature_row_xs(
+    neck_w_mm: float,
+    flange_w_mm: float,
+    desired_rows: int | None = None,
+    max_rows: int = 10,
+) -> tuple[List[float], float]:
+    """Compute centered X coordinates across the Inner Spine Carrier for parallel
+    signature-sewing hole rows, plus the matching hole radius (`mm`).
+
+    Returns `(row_xs, hole_r_mm)`:
+    - Thin single-row carriers get generous `Ø2.6 mm` holes (`r = 1.30 mm`).
+    - Multi-row carriers use sleek `Ø2.0 mm` holes (`r = 1.00 mm`) with `>= 1.15 mm`
+      solid wall webs between neighboring rows (pitch `>= 3.15 mm`, edge margin `>= 1.2 mm`).
+    """
+    x_center = flange_w_mm * 0.5
+    if neck_w_mm < 7.2:
+        return [round(x_center, 3)], 1.2 if neck_w_mm < 4.5 else 1.3
+
+    multi_r = 1.00  # Ø2.0 mm needle / waxed cord bore
+    edge_margin = 1.20
+    min_pitch = 3.15  # >= 1.15 mm solid wall between adjacent Ø2.0 mm holes!
+    usable_span = max(0.0, neck_w_mm - 2.0 * (edge_margin + multi_r))
+    fit_rows = 1 + int(usable_span // min_pitch)
+    cap = min(max_rows, max(1, fit_rows))
+    if desired_rows is not None and desired_rows >= 1:
+        n_rows = max(1, min(cap, int(desired_rows)))
+    else:
+        n_rows = cap
+
+    if n_rows == 1:
+        return [round(x_center, 3)], 1.30
+
+    span = min(usable_span, (n_rows - 1) * max(min_pitch, 3.60))
+    # Spread evenly across usable width so outer rows sit close to signature folds
+    # while staying comfortably clear of the neck walls
+    if usable_span > span and n_rows >= 2:
+        span = usable_span
+    step = span / float(n_rows - 1)
+    start_x = x_center - span * 0.5
+    xs = [round(start_x + i * step, 3) for i in range(n_rows)]
+    return xs, multi_r
+
+
 def _box(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float) -> trimesh.Trimesh:
     sx, sy, sz = x1 - x0, y1 - y0, z1 - z0
     m = trimesh.creation.box(extents=(sx, sy, sz))
@@ -55,7 +103,6 @@ def _extrude_xz_profile_along_y(
     if not poly.is_valid:
         poly = poly.buffer(0)
     mesh = trimesh.creation.extrude_polygon(poly, height=(y1 - y0), engine="earcut")
-    # extrude_polygon builds in XY with extrusion along +Z -> rotate to XZ extruded along +Y
     verts = mesh.vertices.copy()
     new_verts = np.column_stack([verts[:, 0], y0 + verts[:, 2], verts[:, 1]])
     out = trimesh.Trimesh(vertices=new_verts, faces=mesh.faces, process=True)
@@ -64,7 +111,7 @@ def _extrude_xz_profile_along_y(
     return out
 
 
-def _slotted_plate_with_holes(
+def _slotted_plate_with_hole_grid(
     x0: float,
     x1: float,
     y0: float,
@@ -72,19 +119,22 @@ def _slotted_plate_with_holes(
     z0: float,
     z1: float,
     hole_ys: List[float],
-    hole_x: float,
+    hole_xs: List[float],
     hole_r: float,
 ) -> trimesh.Trimesh:
-    """Build a 100% manifold solid plate with true circular through-holes along Y.
+    """Build a 100% manifold solid plate with true circular through-holes on an (X × Y) grid.
 
     Uses shapely polygon difference + earcut triangulation (zero flaky CSG booleans).
     """
     from shapely.geometry import Point, box as sbox
 
     outer = sbox(x0, y0, x1, y1)
-    for hy in hole_ys:
-        if y0 + hole_r + 0.6 < hy < y1 - hole_r - 0.6:
-            outer = outer.difference(Point(hole_x, hy).buffer(hole_r, resolution=16))
+    for hx in hole_xs:
+        if not (x0 + hole_r + 0.4 < hx < x1 - hole_r - 0.4):
+            continue
+        for hy in hole_ys:
+            if y0 + hole_r + 0.6 < hy < y1 - hole_r - 0.6:
+                outer = outer.difference(Point(hx, hy).buffer(hole_r, quad_segs=8))
     h = z1 - z0
     mesh = trimesh.creation.extrude_polygon(outer, height=h, engine="earcut")
     if z0 != 0.0:
@@ -102,15 +152,7 @@ def build_external_spine_clip_rails(
     is_bottom_split: bool = False,
     is_top_split: bool = False,
 ) -> List[trimesh.Trimesh]:
-    """Build support-free 45° chamfered retention rails inside the External Spine.
-
-    Cross-section creates a clean undercut pocket along X:
-    - Outer inset: 0.2 mm from spine edge
-    - Wall base width: 1.2 mm (straight vertical pocket height: 1.5 mm)
-    - 45° inward chamfer overhang: +0.9 mm over 0.9 mm height (zero-support FDM print!)
-    - Top lip thickness: 0.8 mm (total rail height: 3.2 mm above `shell_t`)
-    - Closed bottom stop rib (2.5 mm tall in Y) stops the carrier flush from the top!
-    """
+    """Build support-free 45° chamfered retention rails inside the External Spine."""
     if spine_w_mm < 8.5:
         return []
 
@@ -120,7 +162,7 @@ def build_external_spine_clip_rails(
     if ry1 - ry0 < 8.0:
         return []
 
-    z_base = shell_t - 0.1  # slight embed so rail fuses watertightly into backing
+    z_base = shell_t - 0.1
     z_step = shell_t + 1.5
     z_ramp = shell_t + 2.4
     z_top = shell_t + 3.2
@@ -145,7 +187,6 @@ def build_external_spine_clip_rails(
     ]
 
     if has_bottom_stop:
-        # Solid bottom end-stop rib so the sewn inner spine stops flush at y = 2.5 mm
         extras.append(_box(inset, spine_w_mm - inset, y0 + 0.2, y0 + 2.6, z_base, z_top))
 
     return extras
@@ -156,47 +197,62 @@ def build_inner_spine_carrier(
     page_h_mm: float,
     hole_ys: List[float],
     clearance_mm: float = 0.25,
-) -> trimesh.Trimesh:
-    """Build the hidden Slide-In Internal Spine Carrier that pages get sewn onto.
+    signature_rows: int | None = None,
+) -> tuple[trimesh.Trimesh, List[float], float]:
+    """Build the hidden Multi-Row Slide-In Internal Spine Carrier.
 
     Features:
     - Fits cleanly inside the External Spine's 45° dovetail rails (0.25 mm/side flange
       clearance, 0.30 mm/side upper neck clearance).
-    - Matching Ø2.6 mm sewing holes aligned 1:1 with the Paper Drilling Jig.
-    - Recessed underside knot/thread groove (0.9 mm deep) so waxed cord sits flush and
-      never snags while sliding into the External Spine!
+    - **Parallel signature hole rows across X** (1 row on thin pamphlets up to 5–10 rows
+      on thick novels!) aligned 1:1 with the Paper Drilling Jig along Y.
+    - Individual **0.9 mm recessed underside knot channel under every row** separated
+      by solid build-plate glide ribs (max ~2.2 mm bridge — zero sagging, zero supports!).
     """
-    # External rail cavity between vertical walls (inset 0.2 + wall 1.2 = 1.4 mm each side)
     cavity_w = max(5.7, outer_spine_w_mm - 2.8)
     flange_w = max(5.1, cavity_w - 2.0 * clearance_mm)
-    # Upper neck clears the inward 0.9 mm overhang lips with 0.30 mm/side clearance
     opening_w = max(3.9, outer_spine_w_mm - 4.6)
     neck_w = max(3.3, min(flange_w - 1.6, opening_w - 0.6))
-    hole_r = 1.3  # Ø2.6 mm needle / waxed cord bore
 
-    x_center = flange_w * 0.5
-    groove_w = min(3.4, max(0.0, flange_w - 2.6))
+    row_xs, hole_r = compute_signature_row_xs(
+        neck_w_mm=neck_w,
+        flange_w_mm=flange_w,
+        desired_rows=signature_rows,
+        max_rows=10,
+    )
+
     groove_depth = 0.9
     base_t = 1.45  # Straight flange height (clears 1.5 mm pocket height + chamfer)
     neck_t = 2.35  # Total carrier height = 3.8 mm (proud of 3.2 mm external rail tops!)
 
     parts: List[trimesh.Trimesh] = []
 
-    # Underside rail glide strips leaving a centered knot channel (z = 0.0 .. 0.9 mm)
-    if groove_w >= 1.8:
-        side_w = (flange_w - groove_w) * 0.5
-        parts.append(_box(0.0, side_w, 0.0, page_h_mm, 0.0, groove_depth + 0.05))
-        parts.append(_box(flange_w - side_w, flange_w, 0.0, page_h_mm, 0.0, groove_depth + 0.05))
+    # Per-row underside knot channels (2.2 mm wide slot under each row, solid ribs between!)
+    slot_half = min(1.15, max(0.85, hole_r + 0.05))
+    cursor_x = 0.0
+    rib_segments: List[tuple[float, float]] = []
+    for hx in sorted(row_xs):
+        gx0 = max(0.0, hx - slot_half)
+        gx1 = min(flange_w, hx + slot_half)
+        if gx0 - cursor_x >= 0.75:
+            rib_segments.append((cursor_x, gx0))
+        cursor_x = max(cursor_x, gx1)
+    if flange_w - cursor_x >= 0.75:
+        rib_segments.append((cursor_x, flange_w))
+
+    if len(rib_segments) >= 2:
+        for rx0, rx1 in rib_segments:
+            parts.append(_box(rx0, rx1, 0.0, page_h_mm, 0.0, groove_depth + 0.05))
         plate_z0 = groove_depth
     else:
         plate_z0 = 0.0
 
-    # Full-width locking flange (z = plate_z0 .. base_t) with sewing holes
+    # Full-width locking flange (z = plate_z0 .. base_t) with multi-row sewing holes
     parts.append(
-        _slotted_plate_with_holes(
+        _slotted_plate_with_hole_grid(
             0.0, flange_w, 0.0, page_h_mm,
             plate_z0, base_t,
-            hole_ys, x_center, hole_r,
+            hole_ys, row_xs, hole_r,
         )
     )
 
@@ -204,14 +260,14 @@ def build_inner_spine_carrier(
     nx0 = (flange_w - neck_w) * 0.5
     nx1 = nx0 + neck_w
     parts.append(
-        _slotted_plate_with_holes(
+        _slotted_plate_with_hole_grid(
             nx0, nx1, 0.0, page_h_mm,
             base_t - 0.05, base_t + neck_t,
-            hole_ys, x_center, hole_r,
+            hole_ys, row_xs, hole_r,
         )
     )
 
-    return trimesh.util.concatenate(parts)
+    return trimesh.util.concatenate(parts), row_xs, round(hole_r * 2.0, 2)
 
 
 def build_paper_drill_jig(
@@ -224,32 +280,28 @@ def build_paper_drill_jig(
     """Build the L-shaped Paper Drilling & Sewing Alignment Jig.
 
     Prints flat on the build plate (`Z = 0`, guide bar down, zero supports).
-    To use: flip upside down onto your stacked pages so the fence hugs the spine edge
-    and the end-stop registers against the bottom edge (or top edge for split `_top`
-    half), clamp with binder clips, and drill straight through every Ø2.6 mm bore!
+    Drop each manageable folded signature packet in (e.g. 8–12 sheets at a time),
+    clamp with binder clips, and drill/awl straight through every Ø2.6 mm guide hole.
     """
     bar_w = max(18.0, outer_spine_w_mm + 2.0)
-    bar_t = 4.6  # Thick drill bushing guide keeps bit dead vertical
-    hole_r = 1.3  # Ø2.6 mm guide bore
-    hole_x = 4.5  # Standard 4.5 mm margin from folded/cut spine edge
+    bar_t = 4.6
+    hole_r = 1.3
+    hole_x = 4.5
 
-    top_bar = _slotted_plate_with_holes(
+    top_bar = _slotted_plate_with_hole_grid(
         0.0, bar_w, 0.0, page_h_mm,
         0.0, bar_t,
-        hole_ys, hole_x, hole_r,
+        hole_ys, [hole_x], hole_r,
     )
 
     fence_h = min(22.0, max(12.0, text_block_mm + 6.0))
     fence_t = 3.2
-    # Spine fence wall runs along X = [-3.2 .. 0.1] (paper butts flush at X = 0)
     fence_wall = _box(-fence_t, 0.1, 0.0, page_h_mm, 0.0, fence_h)
 
     parts = [top_bar, fence_wall]
     if register_edge == "top":
-        # Registers precisely against top edge (Y = page_h_mm) for split top half
         parts.append(_box(-fence_t, bar_w, page_h_mm - 0.1, page_h_mm + 3.2, 0.0, fence_h))
     else:
-        # Standard L-cradle registers cleanly against bottom edge (Y = 0)
         parts.append(_box(-fence_t, bar_w, -3.2, 0.1, 0.0, fence_h))
 
     return trimesh.util.concatenate(parts)
@@ -262,11 +314,13 @@ def build_binding_hardware_parts(
     bed_x_mm: float = 180.0,
     bed_y_mm: float = 180.0,
     auto_split: bool = True,
+    signature_count: int | None = None,
 ) -> Dict[str, object]:
-    """Generate the Paper Drilling Jig + Slide-In Internal Spine Carrier.
+    """Generate the Paper Drilling Jig + Multi-Row Slide-In Internal Spine Carrier.
 
-    Automatically splits long Digest/A5 hardware (> bed_y - 12 mm) into Top + Bottom
-    halves so even a full 5.5×8.5" book's drill jig & carrier fit a Bambu Lab A1 mini!
+    Automatically scales signature hole rows across the spine width (up to 10 rows
+    for thick books) AND splits tall Digest/A5 hardware (> bed_y - 12 mm) into
+    Top + Bottom halves for Bambu Lab A1 mini beds.
     """
     hole_ys = compute_sewing_hole_positions(page_h_mm)
     max_len = bed_y_mm - 12.0
@@ -275,7 +329,10 @@ def build_binding_hardware_parts(
     parts: Dict[str, Dict[int, trimesh.Trimesh]] = {}
 
     if not do_split:
-        parts["inner_spine_carrier"] = {0: build_inner_spine_carrier(outer_spine_w_mm, page_h_mm, hole_ys)}
+        carrier_m, row_xs, carrier_hole_d = build_inner_spine_carrier(
+            outer_spine_w_mm, page_h_mm, hole_ys, signature_rows=signature_count
+        )
+        parts["inner_spine_carrier"] = {0: carrier_m}
         parts["paper_drill_jig"] = {
             0: build_paper_drill_jig(outer_spine_w_mm, page_h_mm, hole_ys, text_block_mm, register_edge="bottom")
         }
@@ -284,12 +341,14 @@ def build_binding_hardware_parts(
         bot_holes = [y for y in hole_ys if y < mid - 2.0]
         top_holes = [round(y - mid, 2) for y in hole_ys if y >= mid + 2.0]
 
-        parts["inner_spine_carrier_bottom"] = {
-            0: build_inner_spine_carrier(outer_spine_w_mm, mid, bot_holes)
-        }
-        parts["inner_spine_carrier_top"] = {
-            0: build_inner_spine_carrier(outer_spine_w_mm, page_h_mm - mid, top_holes)
-        }
+        bot_m, row_xs, carrier_hole_d = build_inner_spine_carrier(
+            outer_spine_w_mm, mid, bot_holes, signature_rows=signature_count
+        )
+        top_m, _, _ = build_inner_spine_carrier(
+            outer_spine_w_mm, page_h_mm - mid, top_holes, signature_rows=signature_count
+        )
+        parts["inner_spine_carrier_bottom"] = {0: bot_m}
+        parts["inner_spine_carrier_top"] = {0: top_m}
         parts["paper_drill_jig_bottom"] = {
             0: build_paper_drill_jig(outer_spine_w_mm, mid, bot_holes, text_block_mm, register_edge="bottom")
         }
@@ -301,7 +360,11 @@ def build_binding_hardware_parts(
         "parts": parts,
         "hole_positions_mm": hole_ys,
         "hole_count": len(hole_ys),
-        "hole_diameter_mm": 2.6,
+        "row_count": len(row_xs),
+        "row_positions_mm": row_xs,
+        "total_holes": len(hole_ys) * len(row_xs),
+        "hole_diameter_mm": carrier_hole_d,
+        "jig_hole_diameter_mm": 2.6,
         "hole_edge_offset_mm": 4.5,
         "hardware_split": do_split,
         "part_names": list(parts.keys()),

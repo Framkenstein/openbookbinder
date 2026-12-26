@@ -385,7 +385,7 @@ def _render_assembly_guide_pdf(
     steps_asm = [
         "• Align Front Cover knuckles to the left side of the Spine knuckles and push one straight piece of 1.75 mm PLA/PETG filament through the hinge bore (snip flush + tiny dot of CA glue on end).",
         "• Repeat on the right side for the Back Cover.",
-        "• Sew the drilled text block onto OBB_inner_spine_carrier using waxed linen cord (knot hides flush inside the recessed underside groove of the carrier).",
+        "• Split your book into easy-to-fold signature packets, clamp each packet in OBB_paper_drill_jig, and sew each packet onto its own parallel row of holes on OBB_inner_spine_carrier (knots sit flush in per-row underside grooves).",
         "• Slide the sewn OBB_inner_spine_carrier straight down into OBB_spine's inward 45° clip rails until it seats flush against the bottom stop — zero glue needed and covers stay swappable! (Or glue optionally for a permanent bond.)",
     ]
     for st in steps_asm:

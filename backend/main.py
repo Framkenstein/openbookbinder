@@ -491,6 +491,7 @@ async def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
         include_binding_hardware=req.include_binding_hardware,
         page_h_mm=trim_cfg["page_h_mm"],
         text_block_mm=spine_info.text_block_thickness_mm,
+        signature_count=spine_info.signature_count,
         bg_slot=0,
         bed_x_mm=printer["bed_x_mm"],
         bed_y_mm=printer["bed_y_mm"],
@@ -537,10 +538,13 @@ async def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
         f"- Wall Loops: 3 | Infill: 20% Gyroid | Supports: NONE\n"
         f"- {'Hinge Pins: Cut 2 straight pieces of 1.75 mm filament to ' + str(assembly['filament_pin_len_mm']) + ' mm (enlarged Ø2.70 mm easy-slide CAD bore).' if req.hinge_type == 'filament_pin' else 'Attach spine & boards using cloth/PVA/TPU hinge.'}\n"
         + (
-            f"- No-Glue Binding Hardware: {assembly['binding_hardware']['hole_count']} matching "
-            f"Ø{assembly['binding_hardware']['hole_diameter_mm']} mm holes ({assembly['binding_hardware']['hole_edge_offset_mm']} mm from spine edge). "
-            f"Clamp pages inside OBB_paper_drill_jig, drill/awl straight through, sew onto OBB_inner_spine_carrier "
-            f"with waxed cord (knot sits inside recessed underside groove), then slide carrier down into OBB_spine's 45° clip rails!\n"
+            f"- No-Glue Binding Hardware: {assembly['binding_hardware']['row_count']} signature row(s) × "
+            f"{assembly['binding_hardware']['hole_count']} holes ({assembly['binding_hardware']['total_holes']} total, "
+            f"Ø{assembly['binding_hardware']['hole_diameter_mm']} mm carrier / Ø{assembly['binding_hardware']['jig_hole_diameter_mm']} mm jig bores, "
+            f"{assembly['binding_hardware']['hole_edge_offset_mm']} mm from spine edge). "
+            f"Split your book into easy-to-fold signature packets, drill each packet in OBB_paper_drill_jig, "
+            f"sew each packet onto its own parallel row of OBB_inner_spine_carrier (knots sit flush in per-row underside grooves), "
+            f"then slide carrier down into OBB_spine's 45° clip rails!\n"
             if assembly["binding_hardware"].get("enabled")
             else ""
         )
@@ -575,11 +579,10 @@ async def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
     if assembly["binding_hardware"].get("enabled"):
         hw = assembly["binding_hardware"]
         tips.append(
-            f"No-Glue Sewn Binding Hardware Included ({hw['hole_count']} × Ø{hw['hole_diameter_mm']} mm holes): "
-            f"OBB_spine prints title face-down so text sits on the OUTSIDE while the 45° clip rails face INWARD toward the pages! "
-            f"1) Clamp your paper stack in OBB_paper_drill_jig and drill/awl straight through the guide bores ({hw['hole_edge_offset_mm']} mm from spine edge). "
-            f"2) Sew pages onto OBB_inner_spine_carrier with waxed cord (knot hides in the underside groove!). "
-            f"3) Slide the carrier down into OBB_spine's 45° retention rails until it seats on the bottom stop — zero glue & swappable covers!"
+            f"No-Glue Multi-Row Sewn Binding Included ({hw['row_count']} signature rows × {hw['hole_count']} holes = {hw['total_holes']} total): "
+            f"1) Split your printed book into {hw['row_count']}–{max(hw['row_count'], spine_info.signature_count)} easy-to-fold packets, clamp each packet in OBB_paper_drill_jig, and drill/awl the Ø{hw['jig_hole_diameter_mm']} mm holes ({hw['hole_edge_offset_mm']} mm from spine edge). "
+            f"2) Sew each folded packet onto its own parallel row of OBB_inner_spine_carrier (Ø{hw['hole_diameter_mm']} mm bores; knots hide flush in per-row underside channels!). "
+            f"3) Slide the sewn carrier down into OBB_spine's 45° retention rails until it seats on the bottom stop — zero glue & swappable covers!"
         )
     tips.append(str(assembly["bed_check"]["status"]))
 
