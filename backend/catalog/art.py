@@ -632,52 +632,72 @@ def render_exact_print_labels(
         stamp_mask(draw_ink_text, ink_idx, threshold=90)
 
     elif face == "back":
-        m1 = int(w * 0.05)
-        m2 = int(w * 0.078)
-        cs = max(9, w // 48)
+        m1 = int(w * 0.048)
+        m2 = int(w * 0.074)
+        cs = max(10, w // 46)
+        med_r = int(w * 0.078)
+        med_cx, med_cy = w // 2, int(h * 0.13)
 
         def draw_accent_shapes(d):
-            d.rectangle((m1, m1, w - m1, h - m1), outline=255, width=max(7, w // 80))
+            d.rectangle((m1, m1, w - m1, h - m1), outline=255, width=max(8, w // 76))
             if k >= 3:
-                d.rectangle((m2, m2, w - m2, h - m2), outline=255, width=max(4, w // 150))
+                d.rectangle((m2, m2, w - m2, h - m2), outline=255, width=max(5, w // 140))
             for px, py in ((m1, m1), (w - m1, m1), (m1, h - m1), (w - m1, h - m1)):
                 d.polygon([(px, py - cs), (px + cs, py), (px, py + cs), (px - cs, py)], fill=255)
-            d.ellipse((w // 2 - 48, int(h * 0.13) - 48, w // 2 + 48, int(h * 0.13) + 48), fill=255)
-            f_qmark = _load_font(max(96, w // 6), serif=True, bold=True)
+            d.ellipse((med_cx - med_r, med_cy - med_r, med_cx + med_r, med_cy + med_r), fill=255)
+            f_qmark = _load_font(max(100, int(w * 0.16)), serif=True, bold=True)
             qb = d.textbbox((0, 0), "\u201C", font=f_qmark)
-            d.text((w // 2 - (qb[2] - qb[0]) // 2, int(h * 0.21)), "\u201C", fill=255, font=f_qmark)
+            d.text((w // 2 - (qb[0] + qb[2]) / 2.0, int(h * 0.21)), "\u201C", fill=255, font=f_qmark)
             attr = f"— {book.author.upper()}"
-            f_attr = _load_font(max(20, w // 28), serif=False, bold=True)
+            f_attr = _load_font(max(26, int(w * 0.046)), serif=False, bold=True)
             ab = d.textbbox((0, 0), attr, font=f_attr)
-            d.text(((w - (ab[2] - ab[0])) // 2, int(h * 0.72)), attr, fill=255, font=f_attr)
-            d.rectangle((int(w * 0.28), int(h * 0.79), int(w * 0.72), int(h * 0.79) + 6), fill=255)
+            if (ab[2] - ab[0]) > w * 0.78:
+                f_attr = _load_font(max(22, int(w * 0.039)), serif=False, bold=True)
+                ab = d.textbbox((0, 0), attr, font=f_attr)
+            d.text((w // 2 - (ab[0] + ab[2]) / 2.0, int(h * 0.722)), attr, fill=255, font=f_attr)
+            d.rectangle((int(w * 0.22), int(h * 0.792), int(w * 0.78), int(h * 0.792) + max(6, h // 150)), fill=255)
 
         def draw_bg_cutout(d):
-            med_cx, med_cy = w // 2, int(h * 0.13)
-            f_logo = _load_font(max(28, w // 22), serif=False, bold=True)
+            f_logo = _load_font(max(30, int(w * 0.052)), serif=False, bold=True)
             lb = d.textbbox((0, 0), "OBB", font=f_logo)
             d.text((med_cx - (lb[0] + lb[2]) / 2.0, med_cy - (lb[1] + lb[3]) / 2.0), "OBB", fill=255, font=f_logo)
 
         def draw_ink_text(d):
             raw_quote = (book.back_blurb or book.description).strip().strip('"“”')
-            q_size = max(32, int(w * 0.056)) if len(raw_quote) <= 95 else max(26, int(w * 0.044))
-            wrap_w = 20 if len(raw_quote) <= 95 else 25
+            q_len = len(raw_quote)
+            if q_len <= 68:
+                q_size = max(44, int(w * 0.074))
+                wrap_w = 15
+            elif q_len <= 115:
+                q_size = max(38, int(w * 0.064))
+                wrap_w = 18
+            else:
+                q_size = max(32, int(w * 0.054))
+                wrap_w = 21
             f_quote = _load_font(q_size, serif=False, bold=True)
-            wrapped = textwrap.wrap(f"\u201C{raw_quote}\u201D", width=wrap_w)[:8]
-            lh = int(q_size * 1.44)
-            by = max(int(h * 0.34), int(h * 0.51 - len(wrapped) * lh * 0.5))
+            wrapped = textwrap.wrap(f"\u201C{raw_quote}\u201D", width=wrap_w)[:7]
+            # Auto-fit max line width safely inside inner frame
+            max_line_w = w * 0.76
+            while q_size > int(w * 0.044) and any((d.textbbox((0, 0), ln, font=f_quote)[2] - d.textbbox((0, 0), ln, font=f_quote)[0]) > max_line_w for ln in wrapped):
+                q_size -= 2
+                f_quote = _load_font(q_size, serif=False, bold=True)
+            lh = int(q_size * 1.32)
+            by = max(int(h * 0.315), int(h * 0.505 - len(wrapped) * lh * 0.5))
             for ln in wrapped:
                 bb = d.textbbox((0, 0), ln, font=f_quote)
-                d.text(((w - (bb[2] - bb[0])) // 2, by), ln, fill=255, font=f_quote)
+                d.text((w // 2 - (bb[0] + bb[2]) / 2.0, by), ln, fill=255, font=f_quote)
                 by += lh
-            f_col = _load_font(max(18, w // 32), serif=False, bold=True)
+            f_col = _load_font(max(24, int(w * 0.042)), serif=False, bold=True)
             col_text = "OPENBOOKBINDER.COM"
             cb = d.textbbox((0, 0), col_text, font=f_col)
-            d.text(((w - (cb[2] - cb[0])) // 2, int(h * 0.835)), col_text, fill=255, font=f_col)
+            if (cb[2] - cb[0]) > w * 0.78:
+                f_col = _load_font(max(22, int(w * 0.037)), serif=False, bold=True)
+                cb = d.textbbox((0, 0), col_text, font=f_col)
+            d.text((w // 2 - (cb[0] + cb[2]) / 2.0, int(h * 0.832)), col_text, fill=255, font=f_col)
 
-        stamp_mask(draw_accent_shapes, acc_idx, threshold=100)
-        stamp_mask(draw_bg_cutout, bg_idx, threshold=90)
-        stamp_mask(draw_ink_text, ink_idx, threshold=90)
+        stamp_mask(draw_accent_shapes, acc_idx, threshold=95)
+        stamp_mask(draw_bg_cutout, bg_idx, threshold=95)
+        stamp_mask(draw_ink_text, ink_idx, threshold=85)
 
     else:  # SPINE — extra-bold horizontal-then-rotated typography filling ~68% of spine width!
         def draw_accent_bands(d):

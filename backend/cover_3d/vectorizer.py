@@ -34,8 +34,8 @@ def _extract_smooth_polygons_mm(
     height_mm: float,
     x_offset: float = 0.0,
     y_offset: float = 0.0,
-    min_area_mm2: float = 0.06,
-    simplify_mm: float = 0.065,
+    min_area_mm2: float = 0.04,
+    simplify_mm: float = 0.045,
     upscale: int = 2,
 ) -> List[Polygon]:
     """Trace a 2D binary mask into smooth, hole-preserving Shapely polygons in mm."""
@@ -45,11 +45,11 @@ def _extract_smooth_polygons_mm(
     gh, gw = mask_bool.shape
     u8 = (mask_bool.astype(np.uint8)) * 255
 
-    # Upscale + gentle Gaussian smoothing turns stair-stepped pixels into silky curves!
+    # Upscale + light Gaussian smoothing removes pixel staircases without rounding small letter corners!
     if upscale > 1:
         uh, uw = gh * upscale, gw * upscale
         u8 = cv2.resize(u8, (uw, uh), interpolation=cv2.INTER_LINEAR)
-        ksize = 5 if upscale == 2 else 7
+        ksize = 3 if upscale == 2 else 5
         u8 = cv2.GaussianBlur(u8, (ksize, ksize), 0)
         _, u8 = cv2.threshold(u8, 127, 255, cv2.THRESH_BINARY)
     else:
@@ -82,7 +82,7 @@ def _extract_smooth_polygons_mm(
         return ring
 
     # Approximate pixel tolerance in mm for fast smooth curves
-    eps_mm = max(0.06, simplify_mm)
+    eps_mm = max(0.04, simplify_mm)
     polys: List[Polygon] = []
 
     for i, hinfo in enumerate(hier):
@@ -138,7 +138,7 @@ def build_smooth_vector_layer_mesh(
     z1: float,
     x_offset: float = 0.0,
     y_offset: float = 0.0,
-    simplify_mm: float = 0.065,
+    simplify_mm: float = 0.045,
 ) -> Optional[trimesh.Trimesh]:
     """Extrude a binary mask into a smooth, watertight multi-polygon 3D mesh."""
     height = float(z1 - z0)
