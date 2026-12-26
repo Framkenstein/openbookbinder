@@ -48,7 +48,8 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
   const [impositionMode, setImpositionMode] = useState('signatures');
   const [duplexMode, setDuplexMode] = useState('manual');
   const [signaturePages, setSignaturePages] = useState(16);
-  const [maxPages, setMaxPages] = useState(Math.min(64, Math.max(24, Math.round(book.estimated_pages / 4) * 4)));
+  const [fullBook, setFullBook] = useState(true);
+  const [maxPages, setMaxPages] = useState(Math.max(48, Math.round(book.estimated_pages / 4) * 4));
   const [pageCountFor3D, setPageCountFor3D] = useState(Math.max(24, Math.round(book.estimated_pages / 4) * 4));
   const [spineInfo, setSpineInfo] = useState(null);
 
@@ -150,7 +151,8 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
         imposition_mode: impositionMode,
         duplex_mode: duplexMode,
         signature_pages: signaturePages,
-        max_pages: maxPages,
+        full_book: fullBook,
+        max_pages: fullBook ? 1600 : maxPages,
         include_assembly_guide: true,
         include_bleed_marks: true,
       });
@@ -493,48 +495,61 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
                     </label>
                   </div>
 
-                  <div className="grid sm:grid-cols-2 gap-4 pt-1">
-                    <label className="block space-y-1.5">
-                      <div className="flex justify-between text-xs">
-                        <span className="font-semibold text-[#9AA0AC]">Max Pages to Typeset</span>
-                        <span className="font-mono text-[#E5A93C]">{maxPages} pp</span>
-                      </div>
+                  <div className="space-y-3 pt-1">
+                    <label className="flex items-center gap-2 text-xs text-[#66E0AE] font-semibold cursor-pointer">
                       <input
-                        type="range"
-                        min={16}
-                        max={240}
-                        step={8}
-                        value={maxPages}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          setMaxPages(v);
-                          setPageCountFor3D(v);
-                        }}
-                        className="w-full obb-slider"
+                        type="checkbox"
+                        checked={fullBook}
+                        onChange={(e) => setFullBook(e.target.checked)}
+                        className="accent-[#38B884]"
                       />
+                      Print Complete Full Book (all chapters — 4 book pages per folded sheet)
                     </label>
+                    <div className="grid sm:grid-cols-2 gap-4">
+                      {!fullBook && (
+                        <label className="block space-y-1.5">
+                          <div className="flex justify-between text-xs">
+                            <span className="font-semibold text-[#9AA0AC]">Excerpt Limit</span>
+                            <span className="font-mono text-[#E5A93C]">{maxPages} pp ({Math.ceil(maxPages / 4)} sheets/side)</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={16}
+                            max={800}
+                            step={8}
+                            value={maxPages}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              setMaxPages(v);
+                              setPageCountFor3D(v);
+                            }}
+                            className="w-full obb-slider"
+                          />
+                        </label>
+                      )}
 
-                    {impositionMode === 'signatures' && (
-                      <label className="block space-y-1.5">
-                        <span className="text-xs font-semibold text-[#9AA0AC]">Signature Size</span>
-                        <div className="flex gap-2">
-                          {[8, 16, 32].map((sz) => (
-                            <button
-                              key={sz}
-                              type="button"
-                              onClick={() => setSignaturePages(sz)}
-                              className={`flex-1 py-1.5 rounded-lg text-xs font-bold border transition ${
-                                signaturePages === sz
-                                  ? 'bg-[#E5A93C] border-[#E5A93C] text-[#0B0C10]'
-                                  : 'bg-[#14161D] border-[#272B38] text-[#C6CBD4]'
-                              }`}
-                            >
-                              {sz} pp
-                            </button>
-                          ))}
-                        </div>
-                      </label>
-                    )}
+                      {impositionMode === 'signatures' && (
+                        <label className="block space-y-1.5">
+                          <span className="text-xs font-semibold text-[#9AA0AC]">Signature Size</span>
+                          <div className="flex gap-2">
+                            {[8, 16, 32].map((sz) => (
+                              <button
+                                key={sz}
+                                type="button"
+                                onClick={() => setSignaturePages(sz)}
+                                className={`flex-1 py-1.5 rounded-lg text-xs font-bold border transition ${
+                                  signaturePages === sz
+                                    ? 'bg-[#E5A93C] border-[#E5A93C] text-[#0B0C10]'
+                                    : 'bg-[#14161D] border-[#272B38] text-[#C6CBD4]'
+                                }`}
+                              >
+                                {sz} pp
+                              </button>
+                            ))}
+                          </div>
+                        </label>
+                      )}
+                    </div>
                   </div>
 
                   <button
@@ -561,7 +576,7 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
                   <div className="p-4 rounded-xl bg-[#38B884]/10 border border-[#38B884]/40 space-y-3">
                     <div className="flex items-center gap-2 text-[#66E0AE] text-sm font-bold">
                       <CheckCircle2 className="w-4 h-4" />
-                      Ready! {printResult.pages_typeset} pages typeset
+                      Ready! {printResult.pages_typeset} book pages ({Math.ceil(printResult.pages_typeset / 4)} sheets per side • spine auto-synced!)
                       {printResult.is_sample_excerpt && (
                         <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-[#E5A93C]/20 text-[#E5A93C]">
                           Offline Demo Excerpt

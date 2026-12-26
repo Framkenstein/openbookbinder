@@ -105,7 +105,8 @@ class PrintBookRequest(BaseModel):
     imposition_mode: str = "signatures"  # "saddle_stitch" | "signatures" | "sequential"
     duplex_mode: str = "manual"  # "auto" | "manual"
     signature_pages: int = Field(default=16, ge=8, le=32)
-    max_pages: int = Field(default=64, ge=8, le=400)
+    full_book: bool = True
+    max_pages: int = Field(default=1600, ge=8, le=1600)
     font_size_pt: float = Field(default=9.5, ge=7.0, le=13.0)
     include_assembly_guide: bool = True
     include_bleed_marks: bool = True

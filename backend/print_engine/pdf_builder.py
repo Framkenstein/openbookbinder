@@ -444,13 +444,14 @@ def generate_print_bundle(
     sheet_w_pt = trim["sheet_w_mm"] * mm
     sheet_h_pt = trim["sheet_h_mm"] * mm
 
+    effective_max_pages = 1600 if req.full_book else req.max_pages
     logical_pages = _paginate_book_to_pages(
         book=book,
         raw_text=raw_text,
         page_w_pt=page_w_pt,
         page_h_pt=page_h_pt,
         font_size_pt=req.font_size_pt,
-        max_pages=req.max_pages,
+        max_pages=effective_max_pages,
     )
     total_pages = len(logical_pages)
 
@@ -513,10 +514,11 @@ def generate_print_bundle(
         files["fronts_pdf"] = str(fronts_path)
         files["backs_pdf"] = str(backs_path)
         instructions = [
+            f"Full layout: {total_pages} book pages imposed onto {len(sheets)} folded sheets ({len(sheets)} pages in Fronts PDF + {len(sheets)} pages in Backs PDF — 4 book pages per sheet).",
             f"Step 1: Print '{fronts_path.name}' at 100% scale (Actual Size, Landscape).",
             "Step 2: Take the printed stack straight out, flip it over like turning a book page (short edge), and place it back in your printer tray.",
             f"Step 3: Print '{backs_path.name}' at 100% scale. Done — zero auto-duplex hardware required!",
-            f"Step 4: Fold sheets into {spine.signature_count} signature(s) of {spine.signature_pages} pages, clamp, glue spine, and insert into your 3D cover ({spine.outer_spine_width_mm:.1f} mm spine).",
+            f"Step 4: Fold sheets into {spine.signature_count} signature(s) of {spine.signature_pages} pages, clamp, drill/sew onto OBB_inner_spine_carrier, and slide into your 3D cover ({spine.outer_spine_width_mm:.1f} mm spine).",
         ]
     else:
         auto_path = job_dir / f"{safe_slug}_AutoDuplex_Booklet.pdf"

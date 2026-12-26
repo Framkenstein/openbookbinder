@@ -95,9 +95,9 @@ async def fetch_book_text(book: BookRecord, timeout: float = 12.0) -> Tuple[str,
     return _build_fallback_text(book), True
 
 
-def parse_chapters_and_paragraphs(text: str, max_chars: int = 120000) -> List[Tuple[str, List[str]]]:
+def parse_chapters_and_paragraphs(text: str, max_chars: int = 3_000_000) -> List[Tuple[str, List[str]]]:
     """Split cleaned text into [(chapter_heading, [paragraphs...]), ...]."""
-    clipped = text[:max_chars]
+    clipped = text[:max_chars] if max_chars else text
     blocks = re.split(r"\n{2,}", clipped)
     chapter_re = re.compile(
         r"^(?:CHAPTER|BOOK|PART|ACT|SCENE|STAVE|LETTER)\s+[IVXLCDM0-9]+[^\n]{0,60}$",
