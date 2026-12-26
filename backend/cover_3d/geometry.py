@@ -229,7 +229,11 @@ def _build_hinge_knuckles(
     inner_r = 1.075  # Ø2.15 mm bore for smooth sliding fit of 1.75 mm filament!
     cz = outer_r  # Rests cleanly on the build plate (Z >= 0) — zero supports!
     seg_len = (y_end - y_start) / float(num_segments)
-    cx = edge_x + side_sign * (outer_r * 0.65)
+    # Keep bore wall safely clear of the cover/spine edge (0.92 * outer_r = ~2.12 mm vs inner_r = 1.075 mm)
+    cx = edge_x + side_sign * (outer_r * 0.92)
+    # Web box stops strictly outside the bore (min 0.35 mm radial wall margin from inner_r!)
+    web_end_x = cx - side_sign * (inner_r + 0.35)
+    web_start_x = edge_x - side_sign * 0.15
 
     parts: List[trimesh.Trimesh] = []
     for s in range(num_segments):
@@ -241,8 +245,8 @@ def _build_hinge_knuckles(
         y1 = y_start + (s + 1) * seg_len - (gap_mm * 0.5)
         if y1 - y0 > 2.0:
             parts.append(_make_knuckle_tube(cx, y0, y1, cz, outer_r, inner_r))
-            wx0 = min(edge_x, cx)
-            wx1 = max(edge_x, cx)
+            wx0 = min(web_start_x, web_end_x)
+            wx1 = max(web_start_x, web_end_x)
             if wx1 - wx0 > 0.1:
                 parts.append(_make_box_mesh(wx0, wx1, y0, y1, 0.0, shell_t))
     return trimesh.util.concatenate(parts) if parts else trimesh.Trimesh()
