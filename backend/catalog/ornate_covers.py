@@ -505,38 +505,60 @@ def has_ornate_illustration(book_id: str) -> bool:
 
 def pick_ornate_for_book(book) -> str:
     """Smartly match ANY of the 1,050+ books to the richest matching ornate 3-color illustration."""
+    import re
+
     if book.id in _DRAWERS:
         return book.id
     text = f"{book.title} {' '.join(book.genres or [])} {book.description or ''}".lower()
-    if any(k in text for k in ("sea", "ocean", "whale", "ship", "pirate", "island", "voyage", "sailor", "mariner", "navy")):
-        return "gb-2701"
-    if any(k in text for k in ("garden", "rose", "flower", "botanical", "blossom", "meadow")):
+
+    def has_word(*words: str) -> bool:
+        return any(re.search(rf"\b{re.escape(w)}\b", text) for w in words)
+
+    # Cozy children's picture books / Beatrix Potter never get whales or gothic mansions
+    is_picture = (
+        any("picture" in g.lower() for g in (book.genres or []))
+        or has_word("bunny", "rabbit", "hedgehog", "squirrel", "duck", "mice", "mouse", "kitten", "puppy", "nursery")
+    )
+    if is_picture:
+        if has_word("duck", "pond", "river", "willow", "frog", "brook", "lake"):
+            return "gb-289"
+        if has_word("moon", "star", "night", "mother goose", "nursery", "sleep", "bedtime", "dream", "owl"):
+            return "gb-16"
+        if has_word("aesop", "fable", "jungle", "lion", "tiger", "fox", "bear", "wolf"):
+            return "gb-236"
+        if has_word("christmas", "winter", "snow", "holiday", "santa"):
+            return "gb-46"
         return "gb-113"
-    if any(k in text for k in ("christmas", "winter", "snow", "holiday", "eve", "carol", "santa", "gloucester")):
+
+    if has_word("sea", "ocean", "whale", "ship", "pirate", "voyage", "sailor", "mariner", "navy"):
+        return "gb-2701"
+    if has_word("garden", "rose", "flower", "botanical", "blossom", "meadow"):
+        return "gb-113"
+    if has_word("christmas", "winter", "snow", "holiday", "carol", "santa"):
         return "gb-46"
-    if any(k in text for k in ("jungle", "tiger", "wolf", "lion", "fable", "aesop", "safari", "wild", "elephant")):
+    if has_word("jungle", "tiger", "wolf", "lion", "fable", "aesop", "safari", "elephant"):
         return "gb-236"
-    if any(k in text for k in ("river", "willow", "duck", "pond", "lake", "brook", "frog", "water", "boat")):
+    if has_word("river", "willow", "duck", "pond", "lake", "brook", "frog", "boat"):
         return "gb-289"
-    if any(k in text for k in ("moon", "star", "night", "mother goose", "nursery", "sleep", "bedtime", "dream", "owl", "sky")):
+    if has_word("moon", "star", "night", "mother goose", "nursery", "sleep", "bedtime", "dream", "owl", "sky"):
         return "gb-16"
-    if any(k in text for k in ("time", "clock", "science", "machine", "future", "space", "mars", "planet", "astron")):
+    if has_word("time", "clock", "science", "machine", "future", "space", "mars", "planet", "astronomy"):
         return "gb-35"
-    if any(k in text for k in ("mystery", "detective", "murder", "crime", "clue", "police", "secret", "spy")):
+    if has_word("mystery", "detective", "murder", "crime", "clue", "police", "spy"):
         return "gb-1661"
-    if any(k in text for k in ("war", "battle", "sword", "army", "soldier", "knight", "military", "history", "empire", "strategy")):
+    if has_word("war", "battle", "sword", "army", "soldier", "knight", "military", "history", "empire", "strategy"):
         return "gb-132"
-    if any(k in text for k in ("philosophy", "rome", "greek", "republic", "ethics", "stoic", "wisdom", "essay", "plato", "seneca")):
+    if has_word("philosophy", "rome", "greek", "republic", "ethics", "stoic", "wisdom", "essay", "plato", "seneca"):
         return "gb-2680"
-    if any(k in text for k in ("love", "romance", "marriage", "bride", "heart", "sonnet", "verse", "poet", "romeo", "juliet")):
+    if has_word("love", "romance", "marriage", "bride", "heart", "sonnet", "verse", "poet", "romeo", "juliet"):
         return "gb-1513"
-    if any(k in text for k in ("gothic", "ghost", "haunt", "castle", "manor", "horror", "terror", "dark", "vampire", "mice")):
+    if has_word("gothic", "ghost", "haunt", "castle", "manor", "horror", "terror", "vampire"):
         return "gb-1260"
-    if any(k in text for k in ("portrait", "mirror", "art", "beauty", "vanity", "theater", "drama", "play", "comedy", "tragedy")):
+    if has_word("portrait", "mirror", "beauty", "vanity", "theater", "drama", "play", "comedy", "tragedy"):
         return "gb-174"
-    if any(k in text for k in ("jazz", "city", "york", "america", "wealth", "society", "modern", "novel")):
+    if has_word("jazz", "city", "york", "america", "wealth", "society", "modern"):
         return "gb-64317"
-    if any(k in text for k in ("mountain", "eagle", "dawn", "sun", "journey", "quest", "pilgrim", "spirit")):
+    if has_word("mountain", "eagle", "dawn", "sun", "journey", "quest", "pilgrim", "spirit"):
         return "gb-1998"
     # Deterministic rich fallback rotation (NEVER a bare empty circle!)
     pool = list(_DRAWERS.keys())
