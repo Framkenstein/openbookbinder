@@ -18,6 +18,8 @@ from typing import Dict, List, Tuple
 import numpy as np
 import trimesh
 
+from backend.cover_3d.vectorizer import build_smooth_vector_layer_mesh, has_vectorizer
+
 
 def _make_box_mesh(x0: float, x1: float, y0: float, y1: float, z0: float, z1: float) -> trimesh.Trimesh:
     """Create an exact axis-aligned manifold box mesh with outward normals."""
@@ -328,6 +330,8 @@ def build_colored_panel(
     art_d = min(art_depth_mm, shell_t - 0.8)
     result: Dict[int, trimesh.Trimesh] = {}
 
+    use_vector = has_vectorizer() and max(gw, gh) >= 180
+
     if art_style == "raised_relief":
         base_t = shell_t
         backing = custom_backing if custom_backing is not None else _make_box_mesh(
@@ -341,17 +345,31 @@ def build_colored_panel(
             if slot_i == bg_slot:
                 continue
             mask = labels == slot_i
-            rects = _greedy_rects(mask)
-            if rects:
-                mesh = _build_rects_layer_mesh(rects, gw, gh, width_mm, height_mm, base_t, base_t + art_d, x_offset, y_offset)
+            mesh = None
+            if use_vector:
+                mesh = build_smooth_vector_layer_mesh(
+                    mask, width_mm, height_mm, base_t, base_t + art_d, x_offset, y_offset
+                )
+            if mesh is None:
+                rects = _greedy_rects(mask)
+                if rects:
+                    mesh = _build_rects_layer_mesh(rects, gw, gh, width_mm, height_mm, base_t, base_t + art_d, x_offset, y_offset)
+            if mesh is not None and len(mesh.faces) > 0:
                 result[slot_i] = mesh
     else:
         for slot in sorted(np.unique(labels)):
             slot_i = int(slot)
             mask = labels == slot_i
-            rects = _greedy_rects(mask)
-            if rects:
-                mesh = _build_rects_layer_mesh(rects, gw, gh, width_mm, height_mm, 0.0, art_d, x_offset, y_offset)
+            mesh = None
+            if use_vector:
+                mesh = build_smooth_vector_layer_mesh(
+                    mask, width_mm, height_mm, 0.0, art_d, x_offset, y_offset
+                )
+            if mesh is None:
+                rects = _greedy_rects(mask)
+                if rects:
+                    mesh = _build_rects_layer_mesh(rects, gw, gh, width_mm, height_mm, 0.0, art_d, x_offset, y_offset)
+            if mesh is not None and len(mesh.faces) > 0:
                 result[slot_i] = mesh
 
         backing = custom_backing if custom_backing is not None else _make_box_mesh(

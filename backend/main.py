@@ -360,10 +360,10 @@ def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
             palette_hex.append(["#D8D2C5", "#6B7280", "#C89B3C", "#4A7A58"][len(palette_hex) % 4])
             palette_names.append(f"AMS Slot {len(palette_hex)}")
 
-    # High-clarity cell resolution (~1.0 mm effective detail) so art & quotes look razor-sharp in Bambu Studio!
-    grid_w = 136
-    grid_h = max(116, int(round(grid_w * (spine_info.cover_height_mm / max(10.0, spine_info.cover_width_mm)))))
-    spine_grid_w = max(18, min(42, int(round(spine_info.outer_spine_width_mm / 1.0))))
+    # FULL-HD vector tracing resolution (triggers smooth OpenCV+Shapely contour extrusion!)
+    grid_w = 560
+    grid_h = max(480, int(round(grid_w * (spine_info.cover_height_mm / max(10.0, spine_info.cover_width_mm)))))
+    spine_grid_w = max(84, min(220, int(round(spine_info.outer_spine_width_mm * 5.0))))
 
     # Flip X on flush_inlay because it prints face-DOWN on the build plate!
     flip_face_down = req.art_style == "flush_inlay"

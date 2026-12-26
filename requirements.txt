@@ -9,6 +9,7 @@ reportlab>=4.2.0
 shapely>=2.0.5
 trimesh>=4.4.0
 mapbox-earcut>=1.0.1
+opencv-python-headless>=4.10.0
 beautifulsoup4>=4.12.0
 lxml>=5.2.0
 python-multipart>=0.0.9
