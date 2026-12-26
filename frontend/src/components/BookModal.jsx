@@ -837,7 +837,7 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
                         onChange={(e) => setIncludeBindingHardware(e.target.checked)}
                         className="accent-[#38B884]"
                       />
-                      Include Paper Drill Jig &amp; Slide-In Inner Spine (no-glue sewn binding + matching Ø2.6 mm holes)
+                      Include 90° V-Cradle Center-Fold Jig &amp; Multi-Row Inner Spine (no-glue lie-flat sewn pamphlets)
                     </label>
                   </div>
 

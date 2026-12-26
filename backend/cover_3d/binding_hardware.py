@@ -1,10 +1,11 @@
 """Mechanical sewn-binding hardware generator for OpenBookBinder (OBB).
 
 Turns DIY paper-to-3D-cover binding into a **clean, zero-glue, repeatable hardware system**:
-1. **Paper Drilling & Sewing Jig (`paper_drill_jig`)** — L-shaped corner alignment
-   cradle with Ø2.6 mm bushing guide holes placed 4.5 mm from the spine edge so you can
-   split a thick book into easy-to-fold signature packets, drop each packet in, and
-   drill/awl straight through dead square matching the Inner Spine Carrier to <0.1 mm.
+1. **V-Cradle Center-Fold Punching/Drilling Jig (`paper_drill_jig`)** — 90° self-centering
+   saddle trough with Ø2.6 mm guide holes running dead down the bottom apex crease!
+   Open each folded pamphlet ("signature") like a V, drop its center fold straight into
+   the trough flush against the end-stop on scrap cardboard/wood, and punch or drill
+   right along the exact center fold line — matching the Inner Spine Carrier to <0.1 mm!
 2. **Multi-Row Slide-In Internal Spine Carrier (`inner_spine_carrier`)** — Hidden
    single-color binding spine with:
    - **Parallel rows ("layers") of sewing holes across the spine width** (automatically
@@ -277,32 +278,51 @@ def build_paper_drill_jig(
     text_block_mm: float,
     register_edge: str = "bottom",
 ) -> trimesh.Trimesh:
-    """Build the L-shaped Paper Drilling & Sewing Alignment Jig.
+    """Build a true 90° self-centering V-Cradle Center-Fold Punching / Drilling Jig!
 
-    Prints flat on the build plate (`Z = 0`, guide bar down, zero supports).
-    Drop each manageable folded signature packet in (e.g. 8–12 sheets at a time),
-    clamp with binder clips, and drill/awl straight through every Ø2.6 mm guide hole.
+    How to use:
+    1. Set the jig flat on a scrap piece of cardboard or wood (prints flat on Z=0, zero supports).
+    2. Fold one manageable pamphlet ("signature", e.g. 4–8 sheets = 16–32 pp), open it halfway
+       like a V, and drop its center fold crease straight down into the bottom of the V-trough
+       flush against the end-stop.
+    3. Push an awl, thumbtack, or Ø2 mm drill straight down through every Ø2.6 mm hole —
+       every hole lands DEAD ON the exact center fold crease (`0.0 mm` offset!), so the sewn
+       book opens completely 180° lie-flat!
     """
-    bar_w = max(18.0, outer_spine_w_mm + 2.0)
-    bar_t = 4.6
-    hole_r = 1.3
-    hole_x = 4.5
+    cradle_w = 34.0
+    center_x = cradle_w * 0.5
+    base_t = 4.6  # Thick drill/awl bushing base keeps bit dead vertical
+    hole_r = 1.3  # Ø2.6 mm guide bore along exact center fold!
+    trough_half_flat = 1.6  # 3.2 mm flat seat right around the Ø2.6 mm center bore
+    wing_h = min(19.0, max(14.0, 10.0 + min(6.0, text_block_mm * 0.3)))
 
-    top_bar = _slotted_plate_with_hole_grid(
-        0.0, bar_w, 0.0, page_h_mm,
-        0.0, bar_t,
-        hole_ys, [hole_x], hole_r,
+    # 1. Full-width flat Z=0 base with precision Ø2.6 mm holes dead down X = center_x
+    base_plate = _slotted_plate_with_hole_grid(
+        0.0, cradle_w, 0.0, page_h_mm,
+        0.0, base_t,
+        hole_ys, [center_x], hole_r,
     )
 
-    fence_h = min(22.0, max(12.0, text_block_mm + 6.0))
-    fence_t = 3.2
-    fence_wall = _box(-fence_t, 0.1, 0.0, page_h_mm, 0.0, fence_h)
+    # 2. Twin 45° guide wings forming a 90° self-centering V-trough (ZERO overhangs!)
+    lx_in = center_x - trough_half_flat
+    rx_in = center_x + trough_half_flat
+    z_join = base_t - 0.1  # slight embed so wings fuse watertightly into base
+    left_wing = _extrude_xz_profile_along_y(
+        [(0.0, z_join), (lx_in, z_join), (0.0, z_join + lx_in if lx_in < wing_h else z_join + wing_h)],
+        0.0, page_h_mm,
+    )
+    right_wing = _extrude_xz_profile_along_y(
+        [(cradle_w, z_join), (rx_in, z_join), (cradle_w, z_join + lx_in if lx_in < wing_h else z_join + wing_h)],
+        0.0, page_h_mm,
+    )
 
-    parts = [top_bar, fence_wall]
+    # 3. Registration end-stop wall (aligns pamphlet edge identically to Inner Spine!)
+    stop_top = z_join + min(lx_in, wing_h)
+    parts = [base_plate, left_wing, right_wing]
     if register_edge == "top":
-        parts.append(_box(-fence_t, bar_w, page_h_mm - 0.1, page_h_mm + 3.2, 0.0, fence_h))
+        parts.append(_box(0.0, cradle_w, page_h_mm - 0.1, page_h_mm + 3.2, 0.0, stop_top))
     else:
-        parts.append(_box(-fence_t, bar_w, -3.2, 0.1, 0.0, fence_h))
+        parts.append(_box(0.0, cradle_w, -3.2, 0.1, 0.0, stop_top))
 
     return trimesh.util.concatenate(parts)
 
@@ -365,7 +385,8 @@ def build_binding_hardware_parts(
         "total_holes": len(hole_ys) * len(row_xs),
         "hole_diameter_mm": carrier_hole_d,
         "jig_hole_diameter_mm": 2.6,
-        "hole_edge_offset_mm": 4.5,
+        "hole_edge_offset_mm": 0.0,
+        "jig_style": "v_cradle_center_fold",
         "hardware_split": do_split,
         "part_names": list(parts.keys()),
     }

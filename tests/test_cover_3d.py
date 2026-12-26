@@ -209,7 +209,7 @@ def test_binding_hardware_jig_and_inner_spine_uncut_and_split(tmp_path):
     assert hw["total_holes"] == hw["row_count"] * hw["hole_count"]
     assert hw["hole_diameter_mm"] in (2.0, 2.6)
     assert hw["jig_hole_diameter_mm"] == 2.6
-    assert hw["hole_edge_offset_mm"] == 4.5
+    assert hw["hole_edge_offset_mm"] == 0.0
     assert hw["hardware_split"] is False
     assert hw["clip_rails_on_spine"] is True
     assert "inner_spine_carrier" in asm["parts"]

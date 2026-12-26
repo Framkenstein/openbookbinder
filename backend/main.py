@@ -540,11 +540,10 @@ async def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
         + (
             f"- No-Glue Binding Hardware: {assembly['binding_hardware']['row_count']} signature row(s) × "
             f"{assembly['binding_hardware']['hole_count']} holes ({assembly['binding_hardware']['total_holes']} total, "
-            f"Ø{assembly['binding_hardware']['hole_diameter_mm']} mm carrier / Ø{assembly['binding_hardware']['jig_hole_diameter_mm']} mm jig bores, "
-            f"{assembly['binding_hardware']['hole_edge_offset_mm']} mm from spine edge). "
-            f"Split your book into easy-to-fold signature packets, drill each packet in OBB_paper_drill_jig, "
-            f"sew each packet onto its own parallel row of OBB_inner_spine_carrier (knots sit flush in per-row underside grooves), "
-            f"then slide carrier down into OBB_spine's 45° clip rails!\n"
+            f"Ø{assembly['binding_hardware']['hole_diameter_mm']} mm carrier / Ø{assembly['binding_hardware']['jig_hole_diameter_mm']} mm V-cradle center-fold jig). "
+            f"Sort printed sheets by their faint 'SIG X/Y' margin tag into small folded pamphlets, open each like a V inside OBB_paper_drill_jig "
+            f"(on scrap cardboard), punch/drill straight down the center fold crease (0.0 mm offset for 180° lie-flat pages!), "
+            f"sew onto OBB_inner_spine_carrier's parallel rows, then slide into OBB_spine's 45° clip rails!\n"
             if assembly["binding_hardware"].get("enabled")
             else ""
         )
@@ -580,9 +579,9 @@ async def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
         hw = assembly["binding_hardware"]
         tips.append(
             f"No-Glue Multi-Row Sewn Binding Included ({hw['row_count']} signature rows × {hw['hole_count']} holes = {hw['total_holes']} total): "
-            f"1) Split your printed book into {hw['row_count']}–{max(hw['row_count'], spine_info.signature_count)} easy-to-fold packets, clamp each packet in OBB_paper_drill_jig, and drill/awl the Ø{hw['jig_hole_diameter_mm']} mm holes ({hw['hole_edge_offset_mm']} mm from spine edge). "
-            f"2) Sew each folded packet onto its own parallel row of OBB_inner_spine_carrier (Ø{hw['hole_diameter_mm']} mm bores; knots hide flush in per-row underside channels!). "
-            f"3) Slide the sewn carrier down into OBB_spine's 45° retention rails until it seats on the bottom stop — zero glue & swappable covers!"
+            f"1) Sort your printed sheets by their faint 'SIG X/Y' bottom-margin tag into neat folded pamphlets. "
+            f"2) Open each pamphlet like a V inside the 90° V-cradle OBB_paper_drill_jig (on scrap cardboard) and punch/drill straight down the EXACT center fold crease (Ø{hw['jig_hole_diameter_mm']} mm holes, 180° lie-flat!). "
+            f"3) Sew each pamphlet onto OBB_inner_spine_carrier's parallel rows (Ø{hw['hole_diameter_mm']} mm bores; knots hide flush in per-row underside grooves) and slide into OBB_spine's 45° clip rails!"
         )
     tips.append(str(assembly["bed_check"]["status"]))
 

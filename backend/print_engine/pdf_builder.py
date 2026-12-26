@@ -261,27 +261,50 @@ def _wrap_simple(text: str, width: int) -> List[str]:
 
 def _compute_sheet_imposition(total_pages: int, mode: str, sig_pages: int) -> List[Tuple[Tuple[int, int], Tuple[int, int]]]:
     """Return list of sheets: [((front_left, front_right), (back_left, back_right)), ...] 1-indexed."""
+    return [item[0] for item in _compute_sheet_imposition_with_meta(total_pages, mode, sig_pages)]
+
+
+def _compute_sheet_imposition_with_meta(
+    total_pages: int,
+    mode: str,
+    sig_pages: int,
+) -> List[Tuple[Tuple[Tuple[int, int], Tuple[int, int]], Dict[str, int]]]:
+    """Return imposed sheets paired with signature packet metadata for clear sorting labels."""
     assert total_pages % 4 == 0
     if mode == "saddle_stitch":
         sig_size = total_pages
     else:
         sig_size = max(8, min(32, (sig_pages // 4) * 4))
 
-    sheets: List[Tuple[Tuple[int, int], Tuple[int, int]]] = []
-    offset = 0
-    while offset < total_pages:
-        chunk = min(sig_size, total_pages - offset)
-        while chunk % 4 != 0:
-            chunk += 1
+    # Count total signatures first
+    sig_chunks: List[Tuple[int, int]] = []
+    off = 0
+    while off < total_pages:
+        chk = min(sig_size, total_pages - off)
+        while chk % 4 != 0:
+            chk += 1
+        sig_chunks.append((off, chk))
+        off += chk
+
+    sig_total = len(sig_chunks)
+    out: List[Tuple[Tuple[Tuple[int, int], Tuple[int, int]], Dict[str, int]]] = []
+    for sig_idx, (offset, chunk) in enumerate(sig_chunks, start=1):
         num_sheets = chunk // 4
         for s in range(num_sheets):
             fl = offset + chunk - 2 * s
             fr = offset + 1 + 2 * s
             bl = offset + 2 + 2 * s
             br = offset + chunk - 1 - 2 * s
-            sheets.append(((fl, fr), (bl, br)))
-        offset += chunk
-    return sheets
+            meta = {
+                "sig_idx": sig_idx,
+                "sig_total": sig_total,
+                "sheet_idx": s + 1,
+                "sheet_total": num_sheets,
+                "p_start": offset + 1,
+                "p_end": min(total_pages, offset + chunk),
+            }
+            out.append((((fl, fr), (bl, br)), meta))
+    return out
 
 
 def _render_assembly_guide_pdf(
@@ -349,8 +372,8 @@ def _render_assembly_guide_pdf(
         f"• Duplex Mode: {'MANUAL — Print _Fronts.pdf first, flip stack along SHORT edge, then print _Backs_Reversed.pdf.' if duplex_mode == 'manual' else 'AUTO-DUPLEX — Print single PDF, flip on SHORT edge (tablet/landscape flip).'}",
         "• Trim along the faint corner crop ticks with a ruler + craft knife or guillotine (if using Pocket / Square trim).",
         "• Fold each sheet in half cleanly (crease firmly with a bone folder or card edge).",
-        "• Stack sheets into signatures, square the spine edge flat on a table, and clamp with two binder clips.",
-        "• Drop OBB_paper_drill_jig (included in your .3mf!) over the corner of the stack and drill/awl straight through every Ø2.6 mm guide hole (4.5 mm from spine edge). Optional: add a thin coat of PVA glue later if desired.",
+        "• Group sheets by the faint bottom-fold label (e.g. 'SIG 1/12 • SHT 1/8 • p.1-32'). Fold each signature's sheets nested together along the center dashed line so pages read in exact order!",
+        "• Open each folded signature like a V, drop its center crease straight into OBB_paper_drill_jig (on scrap cardboard/wood) flush against the end-stop, and punch/drill straight through every Ø2.6 mm center-fold hole.",
     ]
     for st in steps_paper:
         c.drawString(18 * mm, y, st[:108])
@@ -385,7 +408,7 @@ def _render_assembly_guide_pdf(
     steps_asm = [
         "• Align Front Cover knuckles to the left side of the Spine knuckles and push one straight piece of 1.75 mm PLA/PETG filament through the hinge bore (snip flush + tiny dot of CA glue on end).",
         "• Repeat on the right side for the Back Cover.",
-        "• Split your book into easy-to-fold signature packets, clamp each packet in OBB_paper_drill_jig, and sew each packet onto its own parallel row of holes on OBB_inner_spine_carrier (knots sit flush in per-row underside grooves).",
+        "• Sew each folded signature pamphlet onto OBB_inner_spine_carrier's parallel hole rows (1 signature per row, or group 2–3 thin pamphlets per row — knots sit flush inside the per-row underside grooves!).",
         "• Slide the sewn OBB_inner_spine_carrier straight down into OBB_spine's inward 45° clip rails until it seats flush against the bottom stop — zero glue needed and covers stay swappable! (Or glue optionally for a permanent bond.)",
     ]
     for st in steps_asm:
@@ -484,56 +507,68 @@ def generate_print_bundle(
     x_off = max(0.0, (sheet_w_pt - spread_w) / 2.0)
     y_off = max(0.0, (sheet_h_pt - page_h_pt) / 2.0)
 
-    def draw_spread(c: canvas.Canvas, left_num: int, right_num: int):
+    def draw_spread(c: canvas.Canvas, left_num: int, right_num: int, meta: Dict[str, int] | None = None, side_tag: str = ""):
         # Light center fold line
         c.setStrokeColor(colors.HexColor("#DDDDDD"))
         c.setDash(3, 3)
         c.line(sheet_w_pt / 2.0, 4 * mm, sheet_w_pt / 2.0, sheet_h_pt - 4 * mm)
         c.setDash()
+        if meta:
+            # Faint sorting label right along the bottom fold margin so multi-signature stacks sort effortlessly!
+            tag = (
+                f"SIG {meta['sig_idx']}/{meta['sig_total']}  •  "
+                f"SHT {meta['sheet_idx']}/{meta['sheet_total']} ({'OUTER' if meta['sheet_idx'] == 1 else ('INNER' if meta['sheet_idx'] == meta['sheet_total'] else 'MID')})  •  "
+                f"p.{meta['p_start']}–{meta['p_end']}"
+                + (f"  •  {side_tag}" if side_tag else "")
+            )
+            c.setFillColor(colors.HexColor("#9E9E9E"))
+            c.setFont("Helvetica", 5.8)
+            c.drawCentredString(sheet_w_pt / 2.0, 2.6 * mm, tag)
         if 1 <= left_num <= total_pages:
             _draw_logical_page(c, logical_pages[left_num - 1], book, x_off, y_off, page_w_pt, page_h_pt, is_verso=True, trim_marks=req.include_bleed_marks)
         if 1 <= right_num <= total_pages:
             _draw_logical_page(c, logical_pages[right_num - 1], book, x_off + page_w_pt, y_off, page_w_pt, page_h_pt, is_verso=False, trim_marks=req.include_bleed_marks)
 
-    sheets = _compute_sheet_imposition(total_pages, req.imposition_mode, req.signature_pages)
+    sheets_with_meta = _compute_sheet_imposition_with_meta(total_pages, req.imposition_mode, req.signature_pages)
 
     if req.duplex_mode == "manual":
         fronts_path = job_dir / f"{safe_slug}_STEP1_Fronts.pdf"
         backs_path = job_dir / f"{safe_slug}_STEP2_Backs_Reversed.pdf"
         fc = canvas.Canvas(str(fronts_path), pagesize=(sheet_w_pt, sheet_h_pt))
-        for (fl, fr), _ in sheets:
-            draw_spread(fc, fl, fr)
+        for ((fl, fr), _), meta in sheets_with_meta:
+            draw_spread(fc, fl, fr, meta=meta, side_tag="FRONT")
             fc.showPage()
         fc.save()
 
         bc = canvas.Canvas(str(backs_path), pagesize=(sheet_w_pt, sheet_h_pt))
-        for _, (bl, br) in sheets:
-            draw_spread(bc, bl, br)
+        for (_, (bl, br)), meta in sheets_with_meta:
+            draw_spread(bc, bl, br, meta=meta, side_tag="BACK")
             bc.showPage()
         bc.save()
         files["fronts_pdf"] = str(fronts_path)
         files["backs_pdf"] = str(backs_path)
         instructions = [
-            f"Full layout: {total_pages} book pages imposed onto {len(sheets)} folded sheets ({len(sheets)} pages in Fronts PDF + {len(sheets)} pages in Backs PDF — 4 book pages per sheet).",
+            f"Full layout: {total_pages} book pages imposed into {spine.signature_count} folded pamphlet(s) ({spine.signature_pages} pp each) across {len(sheets_with_meta)} sheets per side.",
+            f"Each sheet prints a faint bottom-margin label ('SIG X/Y • SHT A/B • p.N–M') so you can sort and nest each pamphlet in seconds!",
             f"Step 1: Print '{fronts_path.name}' at 100% scale (Actual Size, Landscape).",
             "Step 2: Take the printed stack straight out, flip it over like turning a book page (short edge), and place it back in your printer tray.",
             f"Step 3: Print '{backs_path.name}' at 100% scale. Done — zero auto-duplex hardware required!",
-            f"Step 4: Fold sheets into {spine.signature_count} signature(s) of {spine.signature_pages} pages, clamp, drill/sew onto OBB_inner_spine_carrier, and slide into your 3D cover ({spine.outer_spine_width_mm:.1f} mm spine).",
+            f"Step 4: Open each folded pamphlet like a V in OBB_paper_drill_jig (on scrap cardboard), punch/drill straight down the center fold crease, sew onto OBB_inner_spine_carrier rows, and slide into your 3D cover ({spine.outer_spine_width_mm:.1f} mm spine).",
         ]
     else:
         auto_path = job_dir / f"{safe_slug}_AutoDuplex_Booklet.pdf"
         ac = canvas.Canvas(str(auto_path), pagesize=(sheet_w_pt, sheet_h_pt))
-        for (fl, fr), (bl, br) in sheets:
-            draw_spread(ac, fl, fr)
+        for ((fl, fr), (bl, br)), meta in sheets_with_meta:
+            draw_spread(ac, fl, fr, meta=meta, side_tag="FRONT")
             ac.showPage()
-            draw_spread(ac, bl, br)
+            draw_spread(ac, bl, br, meta=meta, side_tag="BACK")
             ac.showPage()
         ac.save()
         files["booklet_pdf"] = str(auto_path)
         instructions = [
-            f"Print '{auto_path.name}' at 100% scale (Actual Size, Landscape).",
-            "Enable Two-Sided / Duplex printing -> FLIP ON SHORT EDGE.",
-            f"Fold sheets into {spine.signature_count} signature(s) of {spine.signature_pages} pages, trim at faint corner ticks if needed, and glue spine.",
+            f"Full layout: {total_pages} book pages imposed into {spine.signature_count} folded pamphlet(s) ({spine.signature_pages} pp each) across {len(sheets_with_meta)} sheets per side.",
+            f"Print '{auto_path.name}' at 100% scale (Actual Size, Landscape) -> Duplex FLIP ON SHORT EDGE.",
+            "Sort sheets using the faint bottom-margin 'SIG X/Y • SHT A/B' tag, nest & fold each pamphlet, punch center-fold holes in OBB_paper_drill_jig, and sew onto OBB_inner_spine_carrier.",
             f"Your exact 3D cover spine width is {spine.outer_spine_width_mm:.1f} mm (cavity {spine.inner_spine_clearance_mm:.1f} mm).",
         ]
 
