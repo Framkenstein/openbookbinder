@@ -483,47 +483,286 @@ def render_spine_strip(
     draw.rectangle((0, int(h * 0.888), w, int(h * 0.90)), fill=c_sec)
     draw.rectangle((0, int(h * 0.915), w, int(h * 0.94)), fill=c_accent)
 
-    # Draw rotated text canvas (horizontal -> rotated 270 deg)
-    canvas_len = int(h * 0.72)
+    # Draw rotated text canvas (horizontal -> rotated 270 deg) — bold & high-legibility for 3D printing!
+    canvas_len = int(h * 0.76)
     text_canvas = Image.new("RGB", (canvas_len, w), c_bg)
     tdraw = ImageDraw.Draw(text_canvas)
 
     last_name = book.author.split()[-1].upper()
-    f_a = _load_font(max(18, min(30, int(w * 0.17))), serif=False, bold=True)
+    # Generous bold sizing so letters print crisp & clearly readable on a 0.4 mm nozzle!
+    f_a = _load_font(max(24, min(72, int(w * 0.34))), serif=False, bold=True)
     ab = tdraw.textbbox((0, 0), last_name, font=f_a)
     author_w = ab[2] - ab[0]
-    author_x = canvas_len - author_w - 18
+    author_x = canvas_len - author_w - 16
 
-    # Reserve generous clearance gap so long titles NEVER collide with author!
-    max_title_w = max(140, author_x - 54)
+    # Reserve clean clearance gap so long titles NEVER collide with author!
+    max_title_w = max(140, author_x - 52)
     title_str = (title_override or book.title).strip()
-    f_size = max(22, min(42, int(w * 0.24)))
-    f_t = _load_font(f_size, serif=True, bold=True)
-    while f_size > 20:
+    f_size = max(28, min(92, int(w * 0.48)))
+    f_t = _load_font(f_size, serif=False, bold=True)
+    while f_size > 24:
         tb = tdraw.textbbox((0, 0), title_str, font=f_t)
         if (tb[2] - tb[0]) <= max_title_w:
             break
         f_size -= 2
-        f_t = _load_font(f_size, serif=True, bold=True)
-    # If still slightly wide at min font, gracefully ellipsize
+        f_t = _load_font(f_size, serif=False, bold=True)
     while len(title_str) > 10 and (tdraw.textbbox((0, 0), title_str, font=f_t)[2] - tdraw.textbbox((0, 0), title_str, font=f_t)[0]) > max_title_w:
         title_str = title_str[:-4].rstrip() + "..."
 
     tb = tdraw.textbbox((0, 0), title_str, font=f_t)
-    tdraw.text((18, (w - (tb[3] - tb[1])) // 2 - 4), title_str, fill=c_ink, font=f_t)
-    # Tiny brass separator diamond between title and author
-    mid_x = max(18 + (tb[2] - tb[0]) + 18, author_x - 22)
+    tdraw.text((16, (w - (tb[3] - tb[1])) // 2 - tb[1] // 2), title_str, fill=c_ink, font=f_t)
+    # Crisp brass separator diamond between title and author
+    mid_x = max(16 + (tb[2] - tb[0]) + 18, author_x - 24)
     if mid_x < author_x - 10:
         cy = w // 2
-        tdraw.polygon([(mid_x, cy - 6), (mid_x + 6, cy), (mid_x, cy + 6), (mid_x - 6, cy)], fill=c_accent)
-    tdraw.text((author_x, (w - (ab[3] - ab[1])) // 2 - 2), last_name, fill=c_accent, font=f_a)
+        ds = max(8, int(w * 0.08))
+        tdraw.polygon([(mid_x, cy - ds), (mid_x + ds, cy), (mid_x, cy + ds), (mid_x - ds, cy)], fill=c_accent)
+    tdraw.text((author_x, (w - (ab[3] - ab[1])) // 2 - ab[1] // 2), last_name, fill=c_accent, font=f_a)
 
     rotated = text_canvas.rotate(270, expand=True)
-    img.paste(rotated, (0, int(h * 0.14)))
+    img.paste(rotated, (0, int(h * 0.12)))
 
     # Bottom OBB dot mark
     draw.ellipse((w // 2 - 14, int(h * 0.955) - 14, w // 2 + 14, int(h * 0.955) + 14), fill=c_ink)
     return img
+
+
+def render_exact_print_labels(
+    book: BookRecord,
+    face: str,
+    palette_hex: List[str],
+    size: Tuple[int, int],
+    cover_mode: str = "artwork_framed",
+    num_colors: int = 3,
+    title_override: Optional[str] = None,
+    flip_x: bool = False,
+):
+    """Build ZERO-HALO exact integer filament slot labels (`uint8`) for 3D printing!
+
+    Solves the #1 cause of ugly yellow/orange speckles on cream lettering:
+    instead of drawing anti-aliased RGB text and re-quantizing blended edge pixels
+    into the mid-tone accent filament, every text/border/medallion shape is stamped
+    directly onto its EXACT binary slot mask (`0=dark bg`, `1=accent`, `last=cream ink`)!
+    """
+    import numpy as np
+
+    w, h = size
+    k = max(2, min(len(palette_hex), num_colors))
+    from backend.catalog.artwork_fetcher import _sort_palette_by_luminance
+    ordered = _sort_palette_by_luminance(palette_hex[:k])
+    bg_idx = 0
+    acc_idx = 1 if k >= 3 else (k - 1)
+    ink_idx = k - 1
+
+    # Slot index map (0 = background)
+    labels = np.full((h, w), bg_idx, dtype=np.uint8)
+
+    def stamp_mask(draw_fn, slot_idx: int, threshold: int = 110):
+        m = Image.new("L", (w, h), 0)
+        md = ImageDraw.Draw(m)
+        draw_fn(md)
+        arr = np.asarray(m)
+        labels[arr >= threshold] = slot_idx
+
+    if face == "front":
+        if cover_mode == "artwork_fullbleed":
+            im = render_front_cover(book, palette_override=ordered, size=(w, h), cover_mode="artwork_fullbleed", num_colors=k)
+            from backend.cover_3d.quantizer import quantize_to_palette
+            lbl, prev = quantize_to_palette(im, ordered, w, h, flip_x=flip_x)
+            return lbl, prev
+
+        # Paste quantized center artwork FIRST (inside its mat frame, zero text in art!)
+        m1 = int(w * 0.05)
+        m2 = int(w * 0.078)
+        cs = max(9, w // 48)
+
+        # Render full artwork image at panel size cleanly
+        art_top = int(h * 0.275)
+        art_bot = int(h * 0.802)
+        art_x = int(w * 0.115)
+        art_w = w - 2 * art_x
+        art_h = art_bot - art_top
+
+        bespoke_path = get_bespoke_artwork(book.id)
+        if cover_mode == "artwork_framed" and bespoke_path:
+            raw_art = Image.open(bespoke_path).convert("RGB")
+            from backend.catalog.artwork_fetcher import map_bespoke_art_to_palette
+            art_im = map_bespoke_art_to_palette(raw_art, ordered, num_colors=k, target_size=(art_w, art_h))
+        elif cover_mode == "artwork_framed" and has_ornate_illustration(book.id):
+            art_im = render_ornate_illustration(book.id, ordered, size=(art_w, art_h))
+        else:
+            raw_full = render_front_cover(book, palette_override=ordered, size=(w, h), cover_mode=cover_mode, num_colors=k)
+            art_im = raw_full.crop((art_x, art_top, art_x + art_w, art_top + art_h))
+
+        # Quantize strictly the illustration region (zero impact on text!)
+        pal_rgb = np.asarray([_hex_to_rgb(c) for c in ordered], dtype=np.float32)
+        art_arr = np.asarray(art_im.convert("RGB"), dtype=np.float32)
+        weights = np.array([0.30, 0.59, 0.11], dtype=np.float32)
+        diff = (art_arr[:, :, None, :] - pal_rgb[None, None, :, :]) * weights[None, None, None, :]
+        art_lbl = np.argmin(np.sum(diff * diff, axis=-1), axis=-1).astype(np.uint8)
+        labels[art_top : art_top + art_h, art_x : art_x + art_w] = art_lbl
+
+        # Stamp outer frame + mat border strictly onto ACCENT slot (zero halo!)
+        def draw_accent_shapes(d):
+            d.rectangle((m1, m1, w - m1, h - m1), outline=255, width=max(7, w // 80))
+            if k >= 3:
+                d.rectangle((m2, m2, w - m2, h - m2), outline=255, width=max(4, w // 150))
+            for px, py in ((m1, m1), (w - m1, m1), (m1, h - m1), (w - m1, h - m1)):
+                d.polygon([(px, py - cs), (px + cs, py), (px, py + cs), (px - cs, py)], fill=255)
+            d.rectangle((art_x - 6, art_top - 6, art_x + art_w + 6, art_top + art_h + 6), outline=255, width=max(6, w // 100))
+            f_small = _load_font(max(18, w // 30), serif=False, bold=True)
+            badge = f"OBB  •  {abs(book.year)} {'BCE' if (book.year or 0) < 0 else ''}".strip() if book.year else "OPENBOOKBINDER"
+            bb = d.textbbox((0, 0), badge, font=f_small)
+            d.text(((w - (bb[2] - bb[0])) // 2, int(h * 0.095)), badge, fill=255, font=f_small)
+            f_imp = _load_font(max(13, w // 44), serif=False, bold=True)
+            imp = "OPENBOOKBINDER.COM"
+            ib = d.textbbox((0, 0), imp, font=f_imp)
+            d.text(((w - (ib[2] - ib[0])) // 2, int(h * 0.888)), imp, fill=255, font=f_imp)
+
+        # Stamp ALL title & author letters strictly onto pure CREAM INK slot (ZERO YELLOW HALO!)
+        def draw_ink_text(d):
+            f_title = _load_font(max(34, int(w * 0.072)), serif=True, bold=True)
+            lines = textwrap.wrap(book.title, width=19)[:2]
+            ty = int(h * 0.132)
+            for line in lines:
+                lb = d.textbbox((0, 0), line, font=f_title)
+                d.text(((w - (lb[2] - lb[0])) // 2, ty), line, fill=255, font=f_title)
+                ty += int((lb[3] - lb[1]) * 1.15)
+            f_author = _load_font(max(24, int(w * 0.048)), serif=False, bold=True)
+            atxt = book.author.upper()
+            ab = d.textbbox((0, 0), atxt, font=f_author)
+            aw = ab[2] - ab[0]
+            if aw > w * 0.78:
+                f_author = _load_font(max(20, int(w * 0.038)), serif=False, bold=True)
+                ab = d.textbbox((0, 0), atxt, font=f_author)
+                aw = ab[2] - ab[0]
+            d.text(((w - aw) // 2, int(h * 0.828)), atxt, fill=255, font=f_author)
+
+        stamp_mask(draw_accent_shapes, acc_idx, threshold=100)
+        stamp_mask(draw_ink_text, ink_idx, threshold=90)
+
+    elif face == "back":
+        m1 = int(w * 0.05)
+        m2 = int(w * 0.078)
+        cs = max(9, w // 48)
+
+        def draw_accent_shapes(d):
+            d.rectangle((m1, m1, w - m1, h - m1), outline=255, width=max(7, w // 80))
+            if k >= 3:
+                d.rectangle((m2, m2, w - m2, h - m2), outline=255, width=max(4, w // 150))
+            for px, py in ((m1, m1), (w - m1, m1), (m1, h - m1), (w - m1, h - m1)):
+                d.polygon([(px, py - cs), (px + cs, py), (px, py + cs), (px - cs, py)], fill=255)
+            d.ellipse((w // 2 - 48, int(h * 0.13) - 48, w // 2 + 48, int(h * 0.13) + 48), fill=255)
+            f_qmark = _load_font(max(96, w // 6), serif=True, bold=True)
+            qb = d.textbbox((0, 0), "\u201C", font=f_qmark)
+            d.text((w // 2 - (qb[2] - qb[0]) // 2, int(h * 0.21)), "\u201C", fill=255, font=f_qmark)
+            attr = f"— {book.author.upper()}"
+            f_attr = _load_font(max(20, w // 28), serif=False, bold=True)
+            ab = d.textbbox((0, 0), attr, font=f_attr)
+            d.text(((w - (ab[2] - ab[0])) // 2, int(h * 0.72)), attr, fill=255, font=f_attr)
+            d.rectangle((int(w * 0.28), int(h * 0.79), int(w * 0.72), int(h * 0.79) + 6), fill=255)
+
+        def draw_bg_cutout(d):
+            f_logo = _load_font(max(28, w // 22), serif=False, bold=True)
+            lb = d.textbbox((0, 0), "OBB", font=f_logo)
+            d.text((w // 2 - (lb[2] - lb[0]) // 2, int(h * 0.13) - (lb[3] - lb[1]) // 2 - 3), "OBB", fill=255, font=f_logo)
+
+        def draw_ink_text(d):
+            raw_quote = (book.back_blurb or book.description).strip().strip('"“”')
+            q_size = max(32, int(w * 0.056)) if len(raw_quote) <= 95 else max(26, int(w * 0.044))
+            wrap_w = 20 if len(raw_quote) <= 95 else 25
+            f_quote = _load_font(q_size, serif=False, bold=True)
+            wrapped = textwrap.wrap(f"\u201C{raw_quote}\u201D", width=wrap_w)[:8]
+            lh = int(q_size * 1.44)
+            by = max(int(h * 0.34), int(h * 0.51 - len(wrapped) * lh * 0.5))
+            for ln in wrapped:
+                bb = d.textbbox((0, 0), ln, font=f_quote)
+                d.text(((w - (bb[2] - bb[0])) // 2, by), ln, fill=255, font=f_quote)
+                by += lh
+            f_col = _load_font(max(18, w // 32), serif=False, bold=True)
+            col_text = "OPENBOOKBINDER.COM"
+            cb = d.textbbox((0, 0), col_text, font=f_col)
+            d.text(((w - (cb[2] - cb[0])) // 2, int(h * 0.835)), col_text, fill=255, font=f_col)
+
+        stamp_mask(draw_accent_shapes, acc_idx, threshold=100)
+        stamp_mask(draw_bg_cutout, bg_idx, threshold=90)
+        stamp_mask(draw_ink_text, ink_idx, threshold=90)
+
+    else:  # SPINE — extra-bold horizontal-then-rotated typography filling ~68% of spine width!
+        def draw_accent_bands(d):
+            d.rectangle((0, int(h * 0.055), w, int(h * 0.082)), fill=255)
+            d.rectangle((0, int(h * 0.095), w, int(h * 0.110)), fill=255)
+            d.rectangle((0, int(h * 0.890), w, int(h * 0.905)), fill=255)
+            d.rectangle((0, int(h * 0.918), w, int(h * 0.945)), fill=255)
+
+        stamp_mask(draw_accent_bands, acc_idx, threshold=100)
+
+        # Render spine text at TRUE physical square-pixel aspect ratio (never squished!)
+        # Caller may pass spine_grid_w >= physical ratio for crisp horizontal sampling;
+        # we draw with true aspect height `true_w` then stretch back cleanly to `w`.
+        true_w = max(24, int(round(h * (14.0 / 145.7))))  # physical ~1:10.4 aspect baseline
+        if title_override and len(title_override) > 0:
+            true_w = max(true_w, int(round(h * 0.098)))
+        canvas_len = int(h * 0.76)
+        m_ink = Image.new("L", (canvas_len, true_w), 0)
+        m_acc = Image.new("L", (canvas_len, true_w), 0)
+        di = ImageDraw.Draw(m_ink)
+        da = ImageDraw.Draw(m_acc)
+
+        last_name = book.author.split()[-1].upper()
+        f_a = _load_font(max(20, int(true_w * 0.44)), serif=False, bold=True)
+        ab = da.textbbox((0, 0), last_name, font=f_a)
+        author_w = ab[2] - ab[0]
+        author_h = ab[3] - ab[1]
+        author_x = canvas_len - author_w - 10
+
+        max_title_w = max(120, author_x - 36)
+        title_str = (title_override or book.title).strip()
+        f_size = max(22, int(true_w * 0.56))
+        f_t = _load_font(f_size, serif=False, bold=True)
+        while f_size > 16:
+            tb = di.textbbox((0, 0), title_str, font=f_t)
+            if (tb[2] - tb[0]) <= max_title_w and (tb[3] - tb[1]) <= int(true_w * 0.78):
+                break
+            f_size -= 2
+            f_t = _load_font(f_size, serif=False, bold=True)
+        while len(title_str) > 8 and (di.textbbox((0, 0), title_str, font=f_t)[2] - di.textbbox((0, 0), title_str, font=f_t)[0]) > max_title_w:
+            title_str = title_str[:-4].rstrip() + "..."
+
+        tb = di.textbbox((0, 0), title_str, font=f_t)
+        th = tb[3] - tb[1]
+        di.text((10, (true_w - th) // 2 - tb[1]), title_str, fill=255, font=f_t)
+
+        mid_x = max(10 + (tb[2] - tb[0]) + 14, author_x - 16)
+        if mid_x < author_x - 6:
+            ds = max(6, int(true_w * 0.14))
+            da.polygon([(mid_x, true_w // 2 - ds), (mid_x + ds, true_w // 2), (mid_x, true_w // 2 + ds), (mid_x - ds, true_w // 2)], fill=255)
+        da.text((author_x, (true_w - author_h) // 2 - ab[1]), last_name, fill=255, font=f_a)
+
+        rot_ink_im = m_ink.rotate(270, expand=True).resize((w, canvas_len), Image.Resampling.NEAREST)
+        rot_acc_im = m_acc.rotate(270, expand=True).resize((w, canvas_len), Image.Resampling.NEAREST)
+        rot_ink = np.asarray(rot_ink_im)
+        rot_acc = np.asarray(rot_acc_im)
+        y0 = int(h * 0.12)
+        y1 = min(h, y0 + rot_ink.shape[0])
+        labels[y0:y1, :w][rot_acc[: y1 - y0, :w] >= 90] = acc_idx
+        labels[y0:y1, :w][rot_ink[: y1 - y0, :w] >= 90] = ink_idx
+
+        # Crisp round bottom cream dot (corrected for aspect ratio!)
+        dot_rx = max(8, int(w * 0.16))
+        dot_ry = max(6, int(dot_rx * (true_w / float(w))))
+        stamp_mask(lambda d: d.ellipse((w // 2 - dot_rx, int(h * 0.962) - dot_ry,
+                                        w // 2 + dot_rx, int(h * 0.962) + dot_ry), fill=255),
+                   ink_idx, threshold=90)
+
+    # Preview image (un-mirrored for human viewing)
+    pal_rgb = np.asarray([_hex_to_rgb(c) for c in ordered], dtype=np.uint8)
+    preview_im = Image.fromarray(pal_rgb[labels], mode="RGB")
+
+    # Mirror X only AFTER building preview if printing face-down!
+    if flip_x:
+        labels = np.ascontiguousarray(np.fliplr(labels))
+    return labels, preview_im
 
 
 def get_or_generate_cover(book: BookRecord, face: str = "front", force: bool = False) -> Path:

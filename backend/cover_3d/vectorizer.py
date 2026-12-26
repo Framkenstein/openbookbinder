@@ -34,8 +34,8 @@ def _extract_smooth_polygons_mm(
     height_mm: float,
     x_offset: float = 0.0,
     y_offset: float = 0.0,
-    min_area_mm2: float = 0.18,
-    simplify_mm: float = 0.12,
+    min_area_mm2: float = 0.06,
+    simplify_mm: float = 0.065,
     upscale: int = 2,
 ) -> List[Polygon]:
     """Trace a 2D binary mask into smooth, hole-preserving Shapely polygons in mm."""
@@ -138,7 +138,7 @@ def build_smooth_vector_layer_mesh(
     z1: float,
     x_offset: float = 0.0,
     y_offset: float = 0.0,
-    simplify_mm: float = 0.14,
+    simplify_mm: float = 0.065,
 ) -> Optional[trimesh.Trimesh]:
     """Extrude a binary mask into a smooth, watertight multi-polygon 3D mesh."""
     height = float(z1 - z0)

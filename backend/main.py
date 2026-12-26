@@ -16,10 +16,12 @@ from PIL import Image
 from backend.catalog.art import (
     get_or_generate_cover,
     render_back_cover,
+    render_exact_print_labels,
     render_front_cover,
     render_spine_strip,
 )
 from backend.catalog.artwork_fetcher import (
+    _sort_palette_by_luminance,
     extract_best_print_palette,
     fetch_real_artwork_sync,
     get_cached_raw_artwork,
@@ -360,17 +362,43 @@ def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
             palette_hex.append(["#D8D2C5", "#6B7280", "#C89B3C", "#4A7A58"][len(palette_hex) % 4])
             palette_names.append(f"AMS Slot {len(palette_hex)}")
 
-    # FULL-HD vector tracing resolution (triggers smooth OpenCV+Shapely contour extrusion!)
-    grid_w = 560
-    grid_h = max(480, int(round(grid_w * (spine_info.cover_height_mm / max(10.0, spine_info.cover_width_mm)))))
-    spine_grid_w = max(84, min(220, int(round(spine_info.outer_spine_width_mm * 5.0))))
+    # Sort palette darkest -> lightest so Slot 1=dark bg, Slot 2=accent, Slot N=pure cream ink
+    # (prevents mismatched slot colors across Front / Spine / Back!)
+    if not req.front_cover_data_url:
+        name_map = {h.upper(): n for h, n in zip(palette_hex, palette_names)}
+        palette_hex = _sort_palette_by_luminance(palette_hex)
+        palette_names = [name_map.get(h.upper(), f"AMS Slot {i+1}") for i, h in enumerate(palette_hex)]
+
+    # FULL-DEFINITION 700px vector tracing (exact 1:1 native match with cover canvas!)
+    grid_w = 700
+    grid_h = max(620, int(round(grid_w * (spine_info.cover_height_mm / max(10.0, spine_info.cover_width_mm)))))
+    spine_grid_w = max(120, min(280, int(round(spine_info.outer_spine_width_mm * 7.5))))
 
     # Flip X on flush_inlay because it prints face-DOWN on the build plate!
     flip_face_down = req.art_style == "flush_inlay"
-    front_labels, front_prev = quantize_to_palette(front_img, palette_hex, grid_w, grid_h, flip_x=flip_face_down)
-    back_labels, back_prev = quantize_to_palette(back_img, palette_hex, grid_w, grid_h, flip_x=flip_face_down)
+
+    if front_img is None or not req.front_cover_data_url:
+        front_labels, front_prev = render_exact_print_labels(
+            book, "front", palette_hex, (grid_w, grid_h),
+            cover_mode=req.cover_mode, num_colors=req.num_colors, flip_x=flip_face_down,
+        )
+    else:
+        front_labels, front_prev = quantize_to_palette(front_img, palette_hex, grid_w, grid_h, flip_x=flip_face_down)
+
+    if back_img is None or not req.back_cover_data_url:
+        back_labels, back_prev = render_exact_print_labels(
+            book, "back", palette_hex, (grid_w, grid_h),
+            cover_mode=req.cover_mode, num_colors=req.num_colors, flip_x=flip_face_down,
+        )
+    else:
+        back_labels, back_prev = quantize_to_palette(back_img, palette_hex, grid_w, grid_h, flip_x=flip_face_down)
+
     if req.include_spine_text:
-        spine_labels, spine_prev = quantize_to_palette(spine_img, palette_hex, spine_grid_w, grid_h, flip_x=flip_face_down)
+        spine_labels, spine_prev = render_exact_print_labels(
+            book, "spine", palette_hex, (spine_grid_w, grid_h),
+            cover_mode=req.cover_mode, num_colors=req.num_colors,
+            title_override=req.spine_title_override, flip_x=flip_face_down,
+        )
     else:
         import numpy as np
         spine_labels = np.zeros((grid_h, spine_grid_w), dtype=np.uint8)
