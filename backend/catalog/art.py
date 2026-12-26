@@ -402,11 +402,12 @@ def render_back_cover(
     for px, py in ((m1, m1), (w - m1, m1), (m1, h - m1), (w - m1, h - m1)):
         draw.polygon([(px, py - cs), (px + cs, py), (px, py + cs), (px - cs, py)], fill=c_accent)
 
-    # Top OBB medallion
-    draw.ellipse((w // 2 - 42, int(h * 0.13) - 42, w // 2 + 42, int(h * 0.13) + 42), fill=c_accent)
+    # Top OBB medallion (exact optical/bbox center via anchor="mm" — zero baseline drift!)
+    med_cx, med_cy, med_r = w // 2, int(h * 0.13), 42
+    draw.ellipse((med_cx - med_r, med_cy - med_r, med_cx + med_r, med_cy + med_r), fill=c_accent)
     f_logo = _load_font(26, serif=True, bold=True)
     lb = draw.textbbox((0, 0), "OBB", font=f_logo)
-    draw.text((w // 2 - (lb[2] - lb[0]) // 2, int(h * 0.13) - (lb[3] - lb[1]) // 2 - 3), "OBB", fill=c_bg, font=f_logo)
+    draw.text((med_cx - (lb[0] + lb[2]) / 2.0, med_cy - (lb[1] + lb[3]) / 2.0), "OBB", fill=c_bg, font=f_logo)
 
     # Decorative giant opening quote mark
     f_qmark = _load_font(max(92, w // 7), serif=True, bold=True)
@@ -652,9 +653,10 @@ def render_exact_print_labels(
             d.rectangle((int(w * 0.28), int(h * 0.79), int(w * 0.72), int(h * 0.79) + 6), fill=255)
 
         def draw_bg_cutout(d):
+            med_cx, med_cy = w // 2, int(h * 0.13)
             f_logo = _load_font(max(28, w // 22), serif=False, bold=True)
             lb = d.textbbox((0, 0), "OBB", font=f_logo)
-            d.text((w // 2 - (lb[2] - lb[0]) // 2, int(h * 0.13) - (lb[3] - lb[1]) // 2 - 3), "OBB", fill=255, font=f_logo)
+            d.text((med_cx - (lb[0] + lb[2]) / 2.0, med_cy - (lb[1] + lb[3]) / 2.0), "OBB", fill=255, font=f_logo)
 
         def draw_ink_text(d):
             raw_quote = (book.back_blurb or book.description).strip().strip('"“”')

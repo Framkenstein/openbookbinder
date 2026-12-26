@@ -450,24 +450,16 @@ async def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
             book, "front", palette_hex, (grid_w, grid_h),
             cover_mode=req.cover_mode, num_colors=req.num_colors, flip_x=flip_face_down,
         )
-        if flip_face_down:
-            front_prev = front_prev.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
     else:
         front_labels, front_prev = quantize_to_palette(front_img, palette_hex, grid_w, grid_h, flip_x=flip_face_down)
-        if flip_face_down:
-            front_prev = front_prev.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
 
     if back_img is None or not req.back_cover_data_url:
         back_labels, back_prev = render_exact_print_labels(
             book, "back", palette_hex, (grid_w, grid_h),
             cover_mode=req.cover_mode, num_colors=req.num_colors, flip_x=flip_face_down,
         )
-        if flip_face_down:
-            back_prev = back_prev.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
     else:
         back_labels, back_prev = quantize_to_palette(back_img, palette_hex, grid_w, grid_h, flip_x=flip_face_down)
-        if flip_face_down:
-            back_prev = back_prev.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
 
     if req.include_spine_text:
         flip_spine_x = bool(
@@ -478,8 +470,6 @@ async def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
             cover_mode=req.cover_mode, num_colors=req.num_colors,
             title_override=req.spine_title_override, flip_x=flip_spine_x,
         )
-        if flip_spine_x:
-            spine_prev = spine_prev.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
     else:
         import numpy as np
         spine_labels = np.zeros((grid_h, spine_grid_w), dtype=np.uint8)
