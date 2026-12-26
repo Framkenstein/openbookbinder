@@ -81,6 +81,8 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
   const [coverLoading, setCoverLoading] = useState(false);
   const [coverResult, setCoverResult] = useState(null);
   const [coverError, setCoverError] = useState('');
+  const [dynamicCoverUrl, setDynamicCoverUrl] = useState(book.cover_url);
+  const [genCoverState, setGenCoverState] = useState(''); // '' | 'loading' | 'done' | 'error'
 
   const printers = config?.printers || [];
   const papers = config?.papers || [];
@@ -137,6 +139,30 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
       active = false;
     };
   }, [pageCountFor3D, paperId, trimId, impositionMode, signaturePages]);
+
+  // Auto-generate unique bespoke 3-color cover on click when GEMINI_API_KEY is configured!
+  useEffect(() => {
+    if (!config?.auto_cover_gen) return;
+    let active = true;
+    setGenCoverState('loading');
+    api
+      .generateBookCover(book.id)
+      .then((res) => {
+        if (!active) return;
+        if ((res.status === 'generated' || res.status === 'cached') && res.cover_url) {
+          setDynamicCoverUrl(res.cover_url);
+          setGenCoverState(res.status === 'generated' ? 'done' : '');
+        } else {
+          setGenCoverState('');
+        }
+      })
+      .catch(() => {
+        if (active) setGenCoverState('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [book.id, config?.auto_cover_gen]);
 
   // Fetch LibriVox audiobook info lazily on Overview tab
   useEffect(() => {
@@ -300,8 +326,18 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
           {tab === 'overview' && (
             <div className="grid md:grid-cols-12 gap-6">
               <div className="md:col-span-4 space-y-3">
-                <div className="rounded-xl overflow-hidden border border-[#272B38] shadow-xl">
-                  <img src={book.cover_url} alt={book.title} className="w-full object-cover" />
+                <div className="relative rounded-xl overflow-hidden border border-[#272B38] shadow-xl">
+                  <img src={dynamicCoverUrl || book.cover_url} alt={book.title} className="w-full object-cover transition-opacity duration-500" />
+                  {genCoverState === 'loading' && (
+                    <div className="absolute bottom-2 inset-x-2 px-2.5 py-1.5 rounded-lg bg-black/80 backdrop-blur border border-[#E5A93C]/50 text-[10px] font-semibold text-[#E5A93C] flex items-center justify-center gap-1.5">
+                      <Loader2 className="w-3 h-3 animate-spin" /> Generating unique 3-color cover...
+                    </div>
+                  )}
+                  {genCoverState === 'done' && (
+                    <div className="absolute bottom-2 inset-x-2 px-2.5 py-1 rounded-lg bg-[#38B884]/85 text-[10px] font-bold text-[#0B0C10] text-center">
+                      Custom cover created!
+                    </div>
+                  )}
                 </div>
                 {book.back_blurb && (
                   <div className="p-3 rounded-xl bg-[#0B0C10] border border-[#272B38] text-xs italic font-serif text-[#E5DEC9] leading-relaxed">
