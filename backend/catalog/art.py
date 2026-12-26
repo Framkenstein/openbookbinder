@@ -311,14 +311,33 @@ def render_front_cover(
         bb = draw.textbbox((0, 0), badge, font=f_small)
         draw.text(((w - (bb[2] - bb[0])) // 2, int(h * 0.095)), badge, fill=c_accent, font=f_small)
 
-        # Compact sharp title banner at top
-        f_title = _load_font(max(30, int(w * 0.068)), serif=True, bold=True)
-        lines = textwrap.wrap(book.title, width=20)[:2]
+        # Compact sharp title banner at top (auto-fits long titles cleanly without clipping!)
+        max_tw = w * 0.80
+        f_title = None
+        lines: List[str] = []
+        for scale, wrap_w, max_l in (
+            (0.068, 20, 2),
+            (0.058, 24, 2),
+            (0.050, 27, 3),
+            (0.042, 32, 3),
+            (0.036, 36, 3),
+        ):
+            cand_font = _load_font(max(20, int(w * scale)), serif=True, bold=True)
+            cand_lines = textwrap.wrap(book.title, width=wrap_w)
+            if len(cand_lines) <= max_l and all(
+                (draw.textbbox((0, 0), ln, font=cand_font)[2] - draw.textbbox((0, 0), ln, font=cand_font)[0]) <= max_tw
+                for ln in cand_lines
+            ):
+                f_title, lines = cand_font, cand_lines
+                break
+        if f_title is None:
+            f_title = _load_font(max(20, int(w * 0.036)), serif=True, bold=True)
+            lines = textwrap.wrap(book.title, width=36)[:3]
         ty = int(h * 0.132)
         for line in lines:
             lb = draw.textbbox((0, 0), line, font=f_title)
             draw.text(((w - (lb[2] - lb[0])) // 2, ty), line, fill=c_ink, font=f_title)
-            ty += int((lb[3] - lb[1]) * 1.15)
+            ty += int((lb[3] - lb[1]) * 1.18)
 
         # Illustration panel centered cleanly!
         art_top = max(ty + 14, int(h * 0.27))
