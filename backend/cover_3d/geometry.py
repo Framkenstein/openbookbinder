@@ -225,14 +225,15 @@ def _build_hinge_knuckles(
     so ZERO knuckles get cut in half and the full-length 1.75 mm filament pin
     mechanically bridges both halves!
     """
-    outer_r = max(2.25, shell_t * 0.96)
-    inner_r = 1.075  # Ø2.15 mm bore for smooth sliding fit of 1.75 mm filament!
+    outer_r = max(2.85, shell_t * 1.15)
+    inner_r = 1.35  # Ø2.70 mm CAD bore (prints ~Ø2.3–2.4 mm after FDM shrinkage — easy slide for 1.75 mm filament!)
+    outer_r = max(outer_r, inner_r + 1.50)  # Keep >= 1.50 mm solid wall around the enlarged bore!
     cz = outer_r  # Rests cleanly on the build plate (Z >= 0) — zero supports!
     seg_len = (y_end - y_start) / float(num_segments)
-    # Keep bore wall safely clear of the cover/spine edge (0.92 * outer_r = ~2.12 mm vs inner_r = 1.075 mm)
-    cx = edge_x + side_sign * (outer_r * 0.92)
-    # Web box stops strictly outside the bore (min 0.35 mm radial wall margin from inner_r!)
-    web_end_x = cx - side_sign * (inner_r + 0.35)
+    # Keep bore wall safely clear of the cover/spine edge (0.95 * outer_r = ~2.71 mm vs inner_r = 1.35 mm)
+    cx = edge_x + side_sign * (outer_r * 0.95)
+    # Web box stops strictly outside the bore (min 0.40 mm radial wall margin from inner_r!)
+    web_end_x = cx - side_sign * (inner_r + 0.40)
     web_start_x = edge_x - side_sign * 0.15
 
     parts: List[trimesh.Trimesh] = []
@@ -422,7 +423,7 @@ def build_complete_cover_assembly(
     and **clean between-knuckle hinge spacing** so the continuous 1.75 mm filament pin
     bridges both halves!
     """
-    hinge_extra_per_board = 4.5 if hinge_type == "filament_pin" else 0.0
+    hinge_extra_per_board = 5.6 if hinge_type == "filament_pin" else 0.0
     max_usable_x = bed_x_mm - 6.0
     max_usable_y = bed_y_mm - 6.0
 
@@ -577,7 +578,7 @@ def build_complete_cover_assembly(
             "clip_rails_on_spine": True,
         }
 
-    hinge_extra = 9.0 if hinge_type == "filament_pin" else (10.0 if hinge_type == "living_flex" else 0.0)
+    hinge_extra = 11.2 if hinge_type == "filament_pin" else (10.0 if hinge_type == "living_flex" else 0.0)
     part_w_with_hinge = cover_w_mm + hinge_extra_per_board
     single_plate_w = 2 * cover_w_mm + spine_w_mm + 16.0 + hinge_extra
     has_hw = bool(binding_hw_info["enabled"])

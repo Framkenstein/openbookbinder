@@ -24,6 +24,8 @@ export const api = {
     return jsonReq(`/books?${params.toString()}`);
   },
   getAudiobook: (bookId) => jsonReq(`/books/${encodeURIComponent(bookId)}/audiobook`),
+  getPageEstimate: (bookId, trimId) =>
+    jsonReq(`/books/${encodeURIComponent(bookId)}/page_estimate?trim_id=${encodeURIComponent(trimId)}`),
   calcSpine: (payload) =>
     jsonReq('/spine/calculate', { method: 'POST', body: JSON.stringify(payload) }),
   generatePrintBundle: (payload) =>

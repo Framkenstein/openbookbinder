@@ -51,8 +51,11 @@ from backend.models import (
     SpineCalcResponse,
 )
 from backend.print_engine.fetcher import fetch_book_text
-from backend.print_engine.pdf_builder import generate_print_bundle
+from backend.print_engine.pdf_builder import _paginate_book_to_pages, generate_print_bundle
 from backend.print_engine.spine import calculate_spine
+from reportlab.lib.units import mm
+
+_PAGE_COUNT_CACHE: Dict[tuple, Dict[str, object]] = {}
 
 app = FastAPI(
     title="OpenBookBinder (OBB)",
@@ -267,6 +270,66 @@ def get_cover_png(
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
 
 
+@app.get("/api/books/{book_id}/page_estimate")
+async def get_book_page_estimate(
+    book_id: str,
+    trim_id: str = Query(default="pocket_a1mini"),
+    font_size_pt: float = Query(default=9.5, ge=7.0, le=13.0),
+) -> Dict[str, object]:
+    """Compute the exact typeset page count for a book at the given trim size.
+
+    Caches results by (book_id, trim_id, font_size_pt) so switching trims or opening
+    a book automatically syncs the exact spine thickness to the 3D cover generator!
+    """
+    book = catalog.get(book_id)
+    if not book:
+        raise HTTPException(status_code=404, detail="Book not found")
+    trim = TRIM_PRESETS.get(trim_id) or TRIM_PRESETS["pocket_a1mini"]
+    cache_key = (book_id, trim["id"], round(font_size_pt, 1))
+    if cache_key in _PAGE_COUNT_CACHE:
+        return _PAGE_COUNT_CACHE[cache_key]
+
+    raw_text, is_sample = await fetch_book_text(book)
+    if not is_sample and len(raw_text) > 1000:
+        pages = _paginate_book_to_pages(
+            book=book,
+            raw_text=raw_text,
+            page_w_pt=trim["page_w_mm"] * mm,
+            page_h_pt=trim["page_h_mm"] * mm,
+            font_size_pt=font_size_pt,
+            max_pages=1600,
+        )
+        exact_pages = len(pages)
+        res: Dict[str, object] = {
+            "book_id": book_id,
+            "trim_id": trim["id"],
+            "page_count": exact_pages,
+            "sheets_per_side": exact_pages // 4,
+            "word_count": len(raw_text.split()),
+            "is_exact": True,
+        }
+    else:
+        # Offline fallback: scale catalog estimate using measured trim area density ratios
+        area_ratios = {
+            "pocket_a1mini": 1.65,
+            "childrens_square": 1.35,
+            "digest_letter": 0.78,
+            "a5_classic": 0.74,
+        }
+        ratio = area_ratios.get(trim["id"], 1.0)
+        est = max(16, int(round((book.estimated_pages * ratio) / 4.0) * 4))
+        res = {
+            "book_id": book_id,
+            "trim_id": trim["id"],
+            "page_count": est,
+            "sheets_per_side": est // 4,
+            "word_count": 0,
+            "is_exact": False,
+        }
+    _PAGE_COUNT_CACHE[cache_key] = res
+    return res
+
+
 @app.post("/api/spine/calculate", response_model=SpineCalcResponse)
 def spine_calculate(req: SpineCalcRequest) -> SpineCalcResponse:
     return calculate_spine(req)
@@ -294,15 +357,20 @@ async def generate_print_pdfs(req: PrintBookRequest) -> PrintBookResponse:
 
 
 @app.post("/api/cover3d/generate", response_model=Cover3DResponse)
-def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
+async def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
     book = catalog.get(req.book_id)
     if not book:
         raise HTTPException(status_code=404, detail="Book not found")
 
     printer = PRINTER_PRESETS.get(req.printer_id) or PRINTER_PRESETS["bambu_a1_mini"]
+    effective_page_count = req.page_count
+    if req.auto_spine_from_book:
+        est = await get_book_page_estimate(req.book_id, trim_id=req.trim_id, font_size_pt=9.5)
+        effective_page_count = int(est["page_count"])
+
     spine_info = calculate_spine(
         SpineCalcRequest(
-            page_count=req.page_count,
+            page_count=effective_page_count,
             paper_id=req.paper_id,
             trim_id=req.trim_id,
             binding_mode="signatures",
@@ -382,16 +450,24 @@ def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
             book, "front", palette_hex, (grid_w, grid_h),
             cover_mode=req.cover_mode, num_colors=req.num_colors, flip_x=flip_face_down,
         )
+        if flip_face_down:
+            front_prev = front_prev.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
     else:
         front_labels, front_prev = quantize_to_palette(front_img, palette_hex, grid_w, grid_h, flip_x=flip_face_down)
+        if flip_face_down:
+            front_prev = front_prev.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
 
     if back_img is None or not req.back_cover_data_url:
         back_labels, back_prev = render_exact_print_labels(
             book, "back", palette_hex, (grid_w, grid_h),
             cover_mode=req.cover_mode, num_colors=req.num_colors, flip_x=flip_face_down,
         )
+        if flip_face_down:
+            back_prev = back_prev.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
     else:
         back_labels, back_prev = quantize_to_palette(back_img, palette_hex, grid_w, grid_h, flip_x=flip_face_down)
+        if flip_face_down:
+            back_prev = back_prev.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
 
     if req.include_spine_text:
         flip_spine_x = bool(
@@ -469,7 +545,7 @@ def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
         + f"\n\nRecommended Slicer Settings:\n"
         f"- Layer Height: 0.16 mm (0.20 mm first layer)\n"
         f"- Wall Loops: 3 | Infill: 20% Gyroid | Supports: NONE\n"
-        f"- {'Hinge Pins: Cut 2 straight pieces of 1.75 mm filament to ' + str(assembly['filament_pin_len_mm']) + ' mm.' if req.hinge_type == 'filament_pin' else 'Attach spine & boards using cloth/PVA/TPU hinge.'}\n"
+        f"- {'Hinge Pins: Cut 2 straight pieces of 1.75 mm filament to ' + str(assembly['filament_pin_len_mm']) + ' mm (enlarged Ø2.70 mm easy-slide CAD bore).' if req.hinge_type == 'filament_pin' else 'Attach spine & boards using cloth/PVA/TPU hinge.'}\n"
         + (
             f"- No-Glue Binding Hardware: {assembly['binding_hardware']['hole_count']} matching "
             f"Ø{assembly['binding_hardware']['hole_diameter_mm']} mm holes ({assembly['binding_hardware']['hole_edge_offset_mm']} mm from spine edge). "
@@ -502,7 +578,7 @@ def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
             f"Auto-Split Dovetail Joinery: Slide each Bottom half's hidden dovetail tabs into its matching Top half ({assembly['split_info']['dovetail_clearance_mm']:.2f} mm clearance) + 1 tiny drop of CA glue. Zero cut hinge knuckles!"
         )
     tips.append(
-        f"Hinge Assembly: Push 2 straight lengths of 1.75 mm filament ({assembly['filament_pin_len_mm']:.0f} mm each) through the alternating knuckles and snip flush."
+        f"Hinge Assembly: Push 2 straight lengths of 1.75 mm filament ({assembly['filament_pin_len_mm']:.0f} mm each) through the enlarged Ø2.70 mm easy-slide knuckles and snip flush."
         if req.hinge_type == "filament_pin"
         else "Flex / Glue Spine: Press your glued text block into the inner spine cradle and weight flat for 1 hour."
     )

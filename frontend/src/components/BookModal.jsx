@@ -51,6 +51,8 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
   const [fullBook, setFullBook] = useState(true);
   const [maxPages, setMaxPages] = useState(Math.max(48, Math.round(book.estimated_pages / 4) * 4));
   const [pageCountFor3D, setPageCountFor3D] = useState(Math.max(24, Math.round(book.estimated_pages / 4) * 4));
+  const [autoSpineFromBook, setAutoSpineFromBook] = useState(true);
+  const [spineSyncInfo, setSpineSyncInfo] = useState(null);
   const [spineInfo, setSpineInfo] = useState(null);
 
   // Audiobook state
@@ -69,7 +71,7 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
   const [numColors, setNumColors] = useState(3);
   const [coverMode, setCoverMode] = useState('artwork_framed');
   const [paletteId, setPaletteId] = useState('');
-  const [artStyle, setArtStyle] = useState('raised_relief');
+  const [artStyle, setArtStyle] = useState('flush_inlay');
   const [hingeType, setHingeType] = useState('filament_pin');
   const [includeBindingHardware, setIncludeBindingHardware] = useState(true);
   const [includeSpineText, setIncludeSpineText] = useState(true);
@@ -98,6 +100,23 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
+
+  // Auto-sync real book page count whenever book or trim size changes!
+  useEffect(() => {
+    if (!autoSpineFromBook) return;
+    let active = true;
+    api
+      .getPageEstimate(book.id, trimId)
+      .then((est) => {
+        if (!active) return;
+        setPageCountFor3D(est.page_count);
+        setSpineSyncInfo(est);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [book.id, trimId, autoSpineFromBook]);
 
   // Live spine calculation synced across Print + 3D tabs!
   useEffect(() => {
@@ -184,6 +203,7 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
         include_spine_text: includeSpineText,
         include_text_block_lip: true,
         include_binding_hardware: includeBindingHardware,
+        auto_spine_from_book: autoSpineFromBook,
         auto_split_for_bed: autoSplitForBed,
         front_cover_data_url: customFrontUrl,
         back_cover_data_url: customBackUrl,
@@ -859,8 +879,8 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
                         onChange={(e) => setArtStyle(e.target.value)}
                         className="w-full px-3 py-2 rounded-lg bg-[#14161D] border border-[#272B38] text-sm text-[#F5F1E8]"
                       >
-                        <option value="raised_relief">Top-Facing Raised Relief (Instant View in Slicer)</option>
-                        <option value="flush_inlay">Flush Face-Down Inlay (Smooth PEI — flip under plate)</option>
+                        <option value="flush_inlay">Flush Face-Down Inlay (Smooth PEI — Recommended)</option>
+                        <option value="raised_relief">Top-Facing Raised Relief (Tactile Emboss)</option>
                       </select>
                     </label>
 
@@ -871,7 +891,7 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
                         onChange={(e) => setHingeType(e.target.value)}
                         className="w-full px-3 py-2 rounded-lg bg-[#14161D] border border-[#272B38] text-sm text-[#F5F1E8]"
                       >
-                        <option value="filament_pin">1.75 mm Filament Pin Knuckle (No Hardware)</option>
+                        <option value="filament_pin">1.75 mm Filament Pin Knuckle (Ø2.7 mm Easy-Slide Bore)</option>
                         <option value="living_flex">Living Flex Hinge Tabs (TPU / thin PETG)</option>
                         <option value="glue_flat">Flat Boards (Cloth / Leather Glue-On Spine)</option>
                       </select>
@@ -939,19 +959,42 @@ export default function BookModal({ book, initialTab = 'overview', config, onClo
                   {/* Page count slider + AMS colors */}
                   <div className="grid sm:grid-cols-2 gap-4">
                     <label className="block space-y-1.5">
-                      <div className="flex justify-between text-xs">
+                      <div className="flex justify-between items-center text-xs gap-2">
                         <span className="font-semibold text-[#9AA0AC]">Printed Page Count</span>
-                        <span className="font-mono text-[#E5A93C]">{pageCountFor3D} pp</span>
+                        <span className="font-mono text-[#E5A93C]">
+                          {pageCountFor3D} pp {spineSyncInfo?.is_exact && autoSpineFromBook ? '✓' : ''}
+                        </span>
                       </div>
                       <input
                         type="range"
                         min={16}
-                        max={600}
+                        max={800}
                         step={4}
                         value={pageCountFor3D}
-                        onChange={(e) => setPageCountFor3D(Number(e.target.value))}
+                        onChange={(e) => {
+                          setAutoSpineFromBook(false);
+                          setPageCountFor3D(Number(e.target.value));
+                        }}
                         className="w-full obb-slider"
                       />
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className={autoSpineFromBook ? 'text-[#66E0AE]' : 'text-[#787F8C]'}>
+                          {autoSpineFromBook
+                            ? spineSyncInfo?.is_exact
+                              ? `Auto-synced to full book (${spineSyncInfo.sheets_per_side} sheets/side)`
+                              : 'Auto-syncing real page count for trim...'
+                            : 'Manual page count'}
+                        </span>
+                        {!autoSpineFromBook && (
+                          <button
+                            type="button"
+                            onClick={() => setAutoSpineFromBook(true)}
+                            className="text-[#E5A93C] hover:underline font-semibold"
+                          >
+                            Auto-Sync
+                          </button>
+                        )}
+                      </div>
                     </label>
 
                     <label className="block space-y-1.5">

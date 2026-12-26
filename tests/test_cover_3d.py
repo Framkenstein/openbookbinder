@@ -292,8 +292,8 @@ def test_hinge_knuckle_bores_completely_clear():
     shell_t = 2.4
     cover_w = 108.0
     spine_w = 16.0
-    outer_r = max(2.25, shell_t * 0.96)
-    inner_r = 1.075
+    inner_r = 1.35
+    outer_r = max(2.85, shell_t * 1.15, inner_r + 1.50)
     cz = outer_r
 
     asm = build_complete_cover_assembly(
@@ -304,24 +304,24 @@ def test_hinge_knuckle_bores_completely_clear():
         cover_h_mm=161.0,
         spine_w_mm=spine_w,
         shell_t=shell_t,
-        art_style="raised_relief",
+        art_style="flush_inlay",
         hinge_type="filament_pin",
         include_binding_hardware=True,
     )
 
     checks = [
-        ("front_cover", 0.0 - outer_r * 0.92),
-        ("back_cover", cover_w + outer_r * 0.92),
-        ("spine", 0.0 - outer_r * 0.92),
-        ("spine", spine_w + outer_r * 0.92),
+        ("front_cover", 0.0 - outer_r * 0.95),
+        ("back_cover", cover_w + outer_r * 0.95),
+        ("spine", 0.0 - outer_r * 0.95),
+        ("spine", spine_w + outer_r * 0.95),
     ]
     for pname, cx in checks:
         mesh = asm["parts"][pname][0]
         verts = mesh.vertices
         dist = np.hypot(verts[:, 0] - cx, verts[:, 2] - cz)
-        # No vertex may sit strictly inside the bore cylinder (allow 0.02 mm float tol)
+        # No vertex may sit strictly inside the enlarged Ø2.70 mm bore cylinder
         assert float(dist.min()) >= inner_r - 0.02, f"{pname} bore blocked! min_r={dist.min():.3f} < {inner_r}"
-        # Also sample every triangle's centroid & edge midpoints in XZ — nothing inside the Ø2.0 mm clearance bore!
+        # Sample every triangle's centroid & edge midpoints in XZ — nothing inside the Ø2.50 mm clearance bore!
         tris = mesh.triangles
         samples = np.concatenate([
             tris.mean(axis=1),
@@ -330,7 +330,28 @@ def test_hinge_knuckle_bores_completely_clear():
             (tris[:, 2] + tris[:, 0]) * 0.5,
         ], axis=0)
         s_dist = np.hypot(samples[:, 0] - cx, samples[:, 2] - cz)
-        assert float(s_dist.min()) >= 0.98, f"{pname} triangle face passes inside bore! min_r={s_dist.min():.3f}"
+        assert float(s_dist.min()) >= 1.25, f"{pname} triangle face passes inside bore! min_r={s_dist.min():.3f}"
+
+
+def test_default_flush_inlay_and_page_estimate_api():
+    """Verify Cover3DRequest defaults to face-down flush_inlay and page_estimate returns real counts."""
+    from fastapi.testclient import TestClient
+    from backend.main import app
+    from backend.models import Cover3DRequest
+
+    req = Cover3DRequest(book_id="gb-84")
+    assert req.art_style == "flush_inlay"
+
+    client = TestClient(app)
+    r_pocket = client.get("/api/books/gb-84/page_estimate?trim_id=pocket_a1mini")
+    assert r_pocket.status_code == 200
+    d_p = r_pocket.json()
+    assert d_p["page_count"] >= 300
+
+    r_digest = client.get("/api/books/gb-84/page_estimate?trim_id=digest_letter")
+    assert r_digest.status_code == 200
+    d_d = r_digest.json()
+    assert d_d["page_count"] < d_p["page_count"]
 
 
 
