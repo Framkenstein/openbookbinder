@@ -78,7 +78,7 @@ export default function Hero({ book, onOpenBook }) {
         </div>
 
         {/* Hero floating book showcase */}
-        <div className="hidden lg:flex lg:col-span-5 justify-end">
+        <div className="hidden lg:flex lg:col-span-5 flex-col items-end gap-2.5">
           <button
             onClick={() => onOpenBook(book, 'cover3d')}
             className="group relative w-[290px] xl:w-[320px] aspect-[7/10.2] rounded-2xl overflow-hidden shadow-2xl border border-white/15 transform rotate-2 hover:rotate-0 hover:scale-[1.03] transition duration-500 focus:outline-none"
@@ -88,23 +88,22 @@ export default function Hero({ book, onOpenBook }) {
               alt={book.title}
               className="w-full h-full object-cover"
             />
-            <div className="absolute inset-x-0 bottom-0 p-4 bg-gradient-to-t from-black/90 via-black/40 to-transparent text-left">
-              <div className="text-[10px] uppercase tracking-widest text-[#E5A93C] font-bold">
-                Click to inspect 3D cover
-              </div>
-              <div className="flex items-center gap-1.5 mt-1.5">
-                {(book.cover_palette || []).map((hex, i) => (
-                  <span
-                    key={i}
-                    className="w-4 h-4 rounded-full border border-white/30"
-                    style={{ backgroundColor: hex }}
-                    title={`Filament Slot ${i + 1}: ${hex}`}
-                  />
-                ))}
-                <span className="text-[11px] text-[#D3D7DF] ml-1">4-color AMS ready</span>
-              </div>
-            </div>
           </button>
+          <div className="flex items-center gap-2 pr-1">
+            <div className="flex items-center gap-1">
+              {(book.cover_palette || []).map((hex, i) => (
+                <span
+                  key={i}
+                  className="w-3.5 h-3.5 rounded-full border border-white/30"
+                  style={{ backgroundColor: hex }}
+                  title={`Filament Slot ${i + 1}: ${hex}`}
+                />
+              ))}
+            </div>
+            <span className="text-[10px] uppercase tracking-widest text-[#E5A93C] font-bold">
+              Click cover to inspect 3D
+            </span>
+          </div>
         </div>
       </div>
     </section>

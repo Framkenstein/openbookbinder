@@ -73,6 +73,7 @@ export default function BookModal({ book, initialTab = 'overview', config, onCov
   const [paletteId, setPaletteId] = useState('');
   const [artStyle, setArtStyle] = useState('flush_inlay');
   const [hingeType, setHingeType] = useState('filament_pin');
+  const [cornerRadiusMm, setCornerRadiusMm] = useState(5.5);
   const [includeBindingHardware, setIncludeBindingHardware] = useState(true);
   const [includeSpineText, setIncludeSpineText] = useState(true);
   const [spineTitleOverride, setSpineTitleOverride] = useState(book.title);
@@ -227,6 +228,7 @@ export default function BookModal({ book, initialTab = 'overview', config, onCov
         palette_id: paletteId || null,
         art_style: artStyle,
         hinge_type: hingeType,
+        corner_radius_mm: cornerRadiusMm,
         include_spine_text: includeSpineText,
         include_text_block_lip: true,
         include_binding_hardware: includeBindingHardware,
@@ -995,6 +997,28 @@ export default function BookModal({ book, initialTab = 'overview', config, onCov
                           </div>
                         </button>
                       ))}
+                    </div>
+                  </div>
+
+                  {/* Outer corner rounding slider (heirloom feel!) */}
+                  <div className="p-3 rounded-xl bg-[#14161D] border border-[#272B38] space-y-1.5">
+                    <div className="flex justify-between items-center text-xs">
+                      <span className="font-semibold text-[#9AA0AC]">Outer Corner Rounding</span>
+                      <span className="font-mono text-[#E5A93C]">
+                        {cornerRadiusMm === 0 ? 'Sharp (0 mm)' : `${cornerRadiusMm.toFixed(1)} mm`}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={10}
+                      step={0.5}
+                      value={cornerRadiusMm}
+                      onChange={(e) => setCornerRadiusMm(Number(e.target.value))}
+                      className="w-full obb-slider"
+                    />
+                    <div className="text-[10px] text-[#787F8C]">
+                      Rounds outer cover corners + adds a 0.55 mm comfort bevel along the inner hand edge (hinge stays crisp 90°).
                     </div>
                   </div>
 

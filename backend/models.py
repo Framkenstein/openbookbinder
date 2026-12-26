@@ -136,6 +136,8 @@ class Cover3DRequest(BaseModel):
     hinge_type: str = "filament_pin"  # "filament_pin" | "living_flex" | "glue_flat"
     shell_thickness_mm: float = Field(default=2.4, ge=1.6, le=4.5)
     art_depth_mm: float = Field(default=0.64, ge=0.4, le=1.6)
+    corner_radius_mm: float = Field(default=5.5, ge=0.0, le=12.0)
+    edge_chamfer_mm: float = Field(default=0.55, ge=0.0, le=1.2)
     include_spine_text: bool = True
     include_text_block_lip: bool = True
     include_binding_hardware: bool = True

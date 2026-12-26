@@ -620,6 +620,8 @@ async def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
         bed_y_mm=printer["bed_y_mm"],
         auto_split_for_bed=req.auto_split_for_bed,
         split_clearance_mm=req.split_clearance_mm,
+        corner_radius_mm=req.corner_radius_mm,
+        edge_chamfer_mm=req.edge_chamfer_mm,
     )
 
     job_id = f"cover_{uuid.uuid4().hex[:10]}"

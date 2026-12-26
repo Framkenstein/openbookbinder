@@ -391,5 +391,59 @@ def test_load_font_is_scalable_truetype_never_tiny_bitmap():
         assert (bb[3] - bb[1]) >= 28, f"Font fallback too small! serif={serif} bold={bold} bbox={bb}"
 
 
+def test_rounded_outer_corners_and_chamfer_uncut_and_split():
+    """Verify outer cover corners are genuinely rounded (hinge edge stays crisp 90°),
+    chamfered backing slabs are watertight, and split seams stay straight."""
+    from backend.cover_3d.geometry import _make_rounded_chamfered_box, build_complete_cover_assembly
+
+    slab = _make_rounded_chamfered_box(
+        0.0, 108.0, 0.0, 161.0, 0.64, 2.4,
+        corner_radius_mm=5.5, round_corners=(False, True, True, False),
+        edge_chamfer_mm=0.55, chamfer_edges=(False, True, True, True),
+    )
+    assert slab.is_watertight
+    assert slab.volume > 0
+    # Hinge edge x=0 corners remain crisp (0, 0) and (0, 161); outer corner (108, 0) is cut back!
+    verts = slab.vertices
+    assert any(v[0] < 0.01 and v[1] < 0.01 for v in verts)
+    assert not any(v[0] > 107.9 and v[1] < 0.1 for v in verts)
+    # Inner face (z=2.4) is chamfered inward by 0.55 mm along outer edge x=108
+    top_x_max = float(verts[verts[:, 2] > 2.39, 0].max())
+    assert abs(top_x_max - (108.0 - 0.55)) < 0.02
+
+    # Full assembly uncut + auto-split checks (realistic resolution so rounded art mask resolves cleanly)
+    import numpy as np
+    f_lbl = np.zeros((320, 220), dtype=np.uint8)
+    f_lbl[40:280, 35:185] = 1
+    b_lbl = f_lbl.copy()
+    s_lbl = np.zeros((320, 48), dtype=np.uint8)
+
+    asm_u = build_complete_cover_assembly(
+        f_lbl, b_lbl, s_lbl, cover_w_mm=108.0, cover_h_mm=161.0, spine_w_mm=16.0,
+        corner_radius_mm=5.5, edge_chamfer_mm=0.55,
+    )
+    assert asm_u["dimensions"]["corner_radius_mm"] == 5.5
+    # Front cover outer right corner clipped -> no vertex at (108, 0)
+    fv = asm_u["parts"]["front_cover"][0].vertices
+    assert not any(v[0] > 107.9 and v[1] < 0.1 and v[2] < 2.35 for v in fv)
+    # Back cover outer left corner clipped -> no vertex at (0, 0)
+    bv = asm_u["parts"]["back_cover"][0].vertices
+    assert not any(v[0] < 0.1 and v[1] < 0.1 and v[2] < 2.35 for v in bv)
+
+    # Auto-split Digest on A1 mini: bottom keeps outer-bottom rounded & top seam straight!
+    asm_s = build_complete_cover_assembly(
+        f_lbl, b_lbl, s_lbl, cover_w_mm=142.0, cover_h_mm=222.0, spine_w_mm=18.0,
+        bed_x_mm=180.0, bed_y_mm=180.0, auto_split_for_bed=True,
+        corner_radius_mm=5.5, edge_chamfer_mm=0.55,
+    )
+    assert asm_s["split_info"]["is_split"] is True
+    fbv = asm_s["parts"]["front_cover_bottom"][0].vertices
+    # Outer-bottom-right rounded (no vertex at (142, 0))
+    assert not any(v[0] > 141.9 and v[1] < 0.1 and v[2] < 2.35 for v in fbv)
+    # Split seam at y=111 stays crisp on outer right edge (vertex at x≈142, y≈111)
+    assert any(v[0] > 141.9 and 110.5 < v[1] < 111.5 for v in fbv)
+
+
+
 
 

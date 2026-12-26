@@ -33,6 +33,175 @@ def _make_box_mesh(x0: float, x1: float, y0: float, y1: float, z0: float, z1: fl
     return mesh
 
 
+def _rounded_rect_ring_ccw(
+    x0: float,
+    x1: float,
+    y0: float,
+    y1: float,
+    radii: Tuple[float, float, float, float],
+    arc_segs: int = 12,
+) -> List[Tuple[float, float]]:
+    """Build a strictly convex CCW 2D ring for [x0..x1, y0..y1] with per-corner radii (bl, br, tr, tl).
+
+    Every corner emits EXACTLY `arc_segs + 1` vertices (even when `r == 0` via tiny duplicate-free?
+    No: when `r == 0`, repeat? Better: use `r_eff = max(0.0, r)` and emit 1 point when `r == 0` so
+    there are zero degenerate triangles, pairing outer/top rings using identical corner flags!).
+    """
+    r_bl, r_br, r_tr, r_tl = radii
+    pts: List[Tuple[float, float]] = []
+
+    def add_arc(cx: float, cy: float, r: float, a0: float, a1: float, enabled: bool) -> None:
+        if not enabled:
+            pts.append((cx, cy))
+            return
+        for k in range(arc_segs + 1):
+            t = a0 + (a1 - a0) * (k / float(arc_segs))
+            pts.append((cx + r * math.cos(t), cy + r * math.sin(t)))
+
+    # Bottom-left (180 -> 270 deg)
+    add_arc(x0 + r_bl, y0 + r_bl, r_bl, math.pi, 1.5 * math.pi, r_bl > 1e-4)
+    # Bottom-right (270 -> 360 deg)
+    add_arc(x1 - r_br, y0 + r_br, r_br, 1.5 * math.pi, 2.0 * math.pi, r_br > 1e-4)
+    # Top-right (0 -> 90 deg)
+    add_arc(x1 - r_tr, y1 - r_tr, r_tr, 0.0, 0.5 * math.pi, r_tr > 1e-4)
+    # Top-left (90 -> 180 deg)
+    add_arc(x0 + r_tl, y1 - r_tl, r_tl, 0.5 * math.pi, math.pi, r_tl > 1e-4)
+    return pts
+
+
+def _make_rounded_chamfered_box(
+    x0: float,
+    x1: float,
+    y0: float,
+    y1: float,
+    z0: float,
+    z1: float,
+    corner_radius_mm: float = 5.5,
+    round_corners: Tuple[bool, bool, bool, bool] = (False, False, False, False),
+    edge_chamfer_mm: float = 0.55,
+    chamfer_edges: Tuple[bool, bool, bool, bool] = (False, False, False, False),
+    arc_segs: int = 12,
+) -> trimesh.Trimesh:
+    """Build a watertight rounded-corner cover slab with optional 45° self-supporting inner bevel.
+
+    - `round_corners` = `(bl, br, tr, tl)`
+    - `chamfer_edges` = `(left, right, bottom, top)` (keep hinge edge & split seams `False` so they mate flush!)
+    """
+    w = x1 - x0
+    h = y1 - y0
+    t = z1 - z0
+    max_r = max(0.0, min(w * 0.45, h * 0.45, corner_radius_mm))
+    radii = tuple(max_r if flag else 0.0 for flag in round_corners)
+    if max(radii) <= 1e-4 and not any(chamfer_edges):
+        return _make_box_mesh(x0, x1, y0, y1, z0, z1)
+
+    c = min(max(0.0, edge_chamfer_mm), t * 0.45) if any(chamfer_edges) else 0.0
+    if c > 1e-4 and any(r > 0 for r in radii):
+        # Keep top chamfer slightly smaller than radius so top_radii remain > 0 (matching vertex count!)
+        c = min(c, max(r for r in radii if r > 0) * 0.55)
+
+    pts_base = _rounded_rect_ring_ccw(x0, x1, y0, y1, radii, arc_segs=arc_segs)
+    n = len(pts_base)
+
+    # Pure extruded rounded plate (no top bevel requested)
+    if c <= 1e-4:
+        cx = (x0 + x1) * 0.5
+        cy = (y0 + y1) * 0.5
+        verts = (
+            [(px, py, z0) for px, py in pts_base]
+            + [(px, py, z1) for px, py in pts_base]
+            + [(cx, cy, z0), (cx, cy, z1)]
+        )
+        cb, ct = 2 * n, 2 * n + 1
+        faces = []
+        for i in range(n):
+            j = (i + 1) % n
+            # Bottom (-Z)
+            faces.append([cb, j, i])
+            # Top (+Z)
+            faces.append([ct, n + i, n + j])
+            # Side wall
+            faces.append([i, j, n + j])
+            faces.append([i, n + j, n + i])
+        m = trimesh.Trimesh(vertices=np.asarray(verts, dtype=np.float64), faces=np.asarray(faces, dtype=np.int64), process=True)
+        if m.volume < 0:
+            m.invert()
+        return m
+
+    # Lofted plate: vertical skirt [z0 -> z_mid] + 45° comfort chamfer [z_mid -> z1]
+    in_l, in_r, in_b, in_t = chamfer_edges
+    tx0 = x0 + (c if in_l else 0.0)
+    tx1 = x1 - (c if in_r else 0.0)
+    ty0 = y0 + (c if in_b else 0.0)
+    ty1 = y1 - (c if in_t else 0.0)
+    top_radii = tuple(max(0.05, r - c) if flag else 0.0 for r, flag in zip(radii, round_corners))
+    pts_top = _rounded_rect_ring_ccw(tx0, tx1, ty0, ty1, top_radii, arc_segs=arc_segs)
+    if len(pts_top) != n:
+        # Fallback if a radius clamped weirdly
+        return _make_rounded_chamfered_box(x0, x1, y0, y1, z0, z1, max_r, round_corners, 0.0, (False, False, False, False), arc_segs)
+
+    z_mid = z1 - c
+    cx = (x0 + x1) * 0.5
+    cy = (y0 + y1) * 0.5
+    verts = (
+        [(px, py, z0) for px, py in pts_base]
+        + [(px, py, z_mid) for px, py in pts_base]
+        + [(px, py, z1) for px, py in pts_top]
+        + [(cx, cy, z0), (cx, cy, z1)]
+    )
+    cb, ct = 3 * n, 3 * n + 1
+    faces = []
+    for i in range(n):
+        j = (i + 1) % n
+        # Bottom (-Z)
+        faces.append([cb, j, i])
+        # Lower vertical skirt
+        faces.append([i, j, n + j])
+        faces.append([i, n + j, n + i])
+        # 45° bevel chamfer
+        faces.append([n + i, n + j, 2 * n + j])
+        faces.append([n + i, 2 * n + j, 2 * n + i])
+        # Top (+Z)
+        faces.append([ct, 2 * n + i, 2 * n + j])
+    m = trimesh.Trimesh(vertices=np.asarray(verts, dtype=np.float64), faces=np.asarray(faces, dtype=np.int64), process=True)
+    if m.volume < 0:
+        m.invert()
+    return m
+
+
+def _clip_labels_outer_corners(
+    labels: np.ndarray,
+    width_mm: float,
+    height_mm: float,
+    corner_radius_mm: float,
+    round_corners: Tuple[bool, bool, bool, bool],
+) -> np.ndarray:
+    """Mask out artwork label pixels outside rounded outer corners (set to -1) so Z=0..art_d matches the backing."""
+    if corner_radius_mm <= 0.05 or not any(round_corners):
+        return labels
+    gh, gw = labels.shape
+    r = max(0.0, min(width_mm * 0.45, height_mm * 0.45, corner_radius_mm))
+    xs = (np.arange(gw, dtype=np.float32) + 0.5) * (width_mm / float(gw))
+    # Image row 0 is at TOP (+Y = height_mm), row gh-1 is at BOTTOM (y = 0)
+    ys = (gh - (np.arange(gh, dtype=np.float32) + 0.5)) * (height_mm / float(gh))
+    XX, YY = np.meshgrid(xs, ys)
+    outside = np.zeros((gh, gw), dtype=bool)
+    r_bl, r_br, r_tr, r_tl = round_corners
+    if r_bl:
+        outside |= (XX < r) & (YY < r) & (((XX - r) ** 2 + (YY - r) ** 2) > (r * r))
+    if r_br:
+        outside |= (XX > width_mm - r) & (YY < r) & (((XX - (width_mm - r)) ** 2 + (YY - r) ** 2) > (r * r))
+    if r_tr:
+        outside |= (XX > width_mm - r) & (YY > height_mm - r) & (((XX - (width_mm - r)) ** 2 + (YY - (height_mm - r)) ** 2) > (r * r))
+    if r_tl:
+        outside |= (XX < r) & (YY > height_mm - r) & (((XX - r) ** 2 + (YY - (height_mm - r)) ** 2) > (r * r))
+    if not np.any(outside):
+        return labels
+    clipped = labels.astype(np.int16, copy=True)
+    clipped[outside] = -1
+    return clipped
+
+
 def _greedy_rects(mask: np.ndarray) -> List[Tuple[int, int, int, int]]:
     """Compress a 2D boolean mask into minimal non-overlapping (x0, y0, x1, y1) rectangles."""
     h, w = mask.shape
@@ -269,6 +438,10 @@ def _build_split_backing_with_tabs(
     is_bottom_half: bool,
     is_spine: bool = False,
     clearance_mm: float = 0.20,
+    corner_radius_mm: float = 0.0,
+    round_corners: Tuple[bool, bool, bool, bool] = (False, False, False, False),
+    edge_chamfer_mm: float = 0.0,
+    chamfer_edges: Tuple[bool, bool, bool, bool] = (False, False, False, False),
 ) -> trimesh.Trimesh:
     """Build the structural backing plate of a top/bottom half with hidden dovetails!
 
@@ -284,16 +457,32 @@ def _build_split_backing_with_tabs(
     head_w = 12.0 if not is_spine else min(7.6, width_mm * 0.46)
 
     if is_bottom_half:
-        # Full bottom backing rectangle + positive keystone tabs on top seam
-        parts = [_make_box_mesh(0.0, width_mm, 0.0, half_h_mm, z0, z1)]
+        # Full bottom backing rectangle (outer bottom corner rounded & chamfered!) + positive tabs on straight top seam
+        parts = [
+            _make_rounded_chamfered_box(
+                0.0, width_mm, 0.0, half_h_mm, z0, z1,
+                corner_radius_mm=corner_radius_mm,
+                round_corners=round_corners,
+                edge_chamfer_mm=edge_chamfer_mm,
+                chamfer_edges=chamfer_edges,
+            )
+        ]
         for cx in centers:
             parts.append(_make_dovetail_prism(cx, half_h_mm - 0.05, neck_w, head_w, tab_depth + 0.05, z0, z1))
         return trimesh.util.concatenate(parts)
     else:
-        # Top half: build upper solid strip + slotted lower collar around each dovetail pocket
+        # Top half: upper solid strip (outer top corner rounded & chamfered!) + slotted lower collar on straight bottom seam
         slot_depth = tab_depth + clearance_mm
         slot_w = head_w + 2.0 * clearance_mm
-        parts = [_make_box_mesh(0.0, width_mm, slot_depth, half_h_mm, z0, z1)]
+        parts = [
+            _make_rounded_chamfered_box(
+                0.0, width_mm, slot_depth, half_h_mm, z0, z1,
+                corner_radius_mm=corner_radius_mm,
+                round_corners=round_corners,
+                edge_chamfer_mm=edge_chamfer_mm,
+                chamfer_edges=(chamfer_edges[0], chamfer_edges[1], False, chamfer_edges[3]),
+            )
+        ]
         # Fill segments between sockets along Y = [0 .. slot_depth]
         cursor_x = 0.0
         for cx in sorted(centers):
@@ -330,12 +519,17 @@ def build_colored_panel(
     y_offset: float = 0.0,
     extra_base_meshes: List[trimesh.Trimesh] | None = None,
     custom_backing: trimesh.Trimesh | None = None,
+    corner_radius_mm: float = 0.0,
+    round_corners: Tuple[bool, bool, bool, bool] = (False, False, False, False),
+    edge_chamfer_mm: float = 0.0,
+    chamfer_edges: Tuple[bool, bool, bool, bool] = (False, False, False, False),
 ) -> Dict[int, trimesh.Trimesh]:
     """Convert a quantized 2D label map into per-filament-slot 3D meshes.
 
     Returns dict `{slot_index: trimesh.Trimesh}` containing solid printable geometry.
     """
-    gh, gw = labels.shape
+    eff_labels = _clip_labels_outer_corners(labels, width_mm, height_mm, corner_radius_mm, round_corners)
+    gh, gw = eff_labels.shape
     art_d = min(art_depth_mm, shell_t - 0.8)
     result: Dict[int, trimesh.Trimesh] = {}
 
@@ -343,17 +537,21 @@ def build_colored_panel(
 
     if art_style == "raised_relief":
         base_t = shell_t
-        backing = custom_backing if custom_backing is not None else _make_box_mesh(
-            x_offset, x_offset + width_mm, y_offset, y_offset + height_mm, 0.0, base_t
+        backing = custom_backing if custom_backing is not None else _make_rounded_chamfered_box(
+            x_offset, x_offset + width_mm, y_offset, y_offset + height_mm, 0.0, base_t,
+            corner_radius_mm=corner_radius_mm,
+            round_corners=round_corners,
+            edge_chamfer_mm=0.0,
+            chamfer_edges=(False, False, False, False),
         )
         base_parts = [backing] + (extra_base_meshes or [])
         result[bg_slot] = trimesh.util.concatenate(base_parts)
 
-        for slot in sorted(np.unique(labels)):
+        for slot in sorted(np.unique(eff_labels)):
             slot_i = int(slot)
-            if slot_i == bg_slot:
+            if slot_i < 0 or slot_i == bg_slot:
                 continue
-            mask = labels == slot_i
+            mask = eff_labels == slot_i
             mesh = None
             if use_vector:
                 mesh = build_smooth_vector_layer_mesh(
@@ -366,9 +564,11 @@ def build_colored_panel(
             if mesh is not None and len(mesh.faces) > 0:
                 result[slot_i] = mesh
     else:
-        for slot in sorted(np.unique(labels)):
+        for slot in sorted(np.unique(eff_labels)):
             slot_i = int(slot)
-            mask = labels == slot_i
+            if slot_i < 0:
+                continue
+            mask = eff_labels == slot_i
             mesh = None
             if use_vector:
                 mesh = build_smooth_vector_layer_mesh(
@@ -381,8 +581,12 @@ def build_colored_panel(
             if mesh is not None and len(mesh.faces) > 0:
                 result[slot_i] = mesh
 
-        backing = custom_backing if custom_backing is not None else _make_box_mesh(
-            x_offset, x_offset + width_mm, y_offset, y_offset + height_mm, art_d, shell_t
+        backing = custom_backing if custom_backing is not None else _make_rounded_chamfered_box(
+            x_offset, x_offset + width_mm, y_offset, y_offset + height_mm, art_d, shell_t,
+            corner_radius_mm=corner_radius_mm,
+            round_corners=round_corners,
+            edge_chamfer_mm=edge_chamfer_mm,
+            chamfer_edges=chamfer_edges,
         )
         base_parts = [backing] + (extra_base_meshes or [])
         if bg_slot in result:
@@ -414,6 +618,8 @@ def build_complete_cover_assembly(
     bed_y_mm: float = 180.0,
     auto_split_for_bed: bool = True,
     split_clearance_mm: float = 0.20,
+    corner_radius_mm: float = 5.5,
+    edge_chamfer_mm: float = 0.55,
 ) -> Dict:
     """Build Front Cover, Spine, and Back Cover as named multi-color mesh dicts + bed-fit metrics.
 
@@ -468,10 +674,24 @@ def build_complete_cover_assembly(
             spine_extras.append(_make_box_mesh(-5.0, 0.0, 2.0, cover_h_mm - 2.0, 0.0, 0.64))
             spine_extras.append(_make_box_mesh(spine_w_mm, spine_w_mm + 5.0, 2.0, cover_h_mm - 2.0, 0.0, 0.64))
 
-        parts["front_cover"] = build_colored_panel(front_labels, cover_w_mm, cover_h_mm, shell_t, art_depth_mm, art_style, bg_slot, 0.0, 0.0, front_extras)
+        # Front cover hinge is on LEFT (x=0) -> round RIGHT outer corners (br, tr) + chamfer (right, bottom, top)
+        # Back cover hinge is on RIGHT (x=w) -> round LEFT outer corners (bl, tl) + chamfer (left, bottom, top)
+        parts["front_cover"] = build_colored_panel(
+            front_labels, cover_w_mm, cover_h_mm, shell_t, art_depth_mm, art_style, bg_slot, 0.0, 0.0, front_extras,
+            corner_radius_mm=corner_radius_mm,
+            round_corners=(False, True, True, False),
+            edge_chamfer_mm=edge_chamfer_mm,
+            chamfer_edges=(False, True, True, True),
+        )
         spine_style = "flush_inlay" if (include_binding_hardware and spine_w_mm >= 8.5) else art_style
         parts["spine"] = build_colored_panel(spine_labels, spine_w_mm, cover_h_mm, shell_t, art_depth_mm, spine_style, bg_slot, 0.0, 0.0, spine_extras)
-        parts["back_cover"] = build_colored_panel(back_labels, cover_w_mm, cover_h_mm, shell_t, art_depth_mm, art_style, bg_slot, 0.0, 0.0, back_extras)
+        parts["back_cover"] = build_colored_panel(
+            back_labels, cover_w_mm, cover_h_mm, shell_t, art_depth_mm, art_style, bg_slot, 0.0, 0.0, back_extras,
+            corner_radius_mm=corner_radius_mm,
+            round_corners=(True, False, False, True),
+            edge_chamfer_mm=edge_chamfer_mm,
+            chamfer_edges=(True, False, True, True),
+        )
         max_part_h = cover_h_mm
     else:
         # AUTO-SPLIT MID-HEIGHT (Top row of image = index [:split_row], Bottom row = [split_row:])
@@ -534,14 +754,40 @@ def build_complete_cover_assembly(
 
             panel_style = "flush_inlay" if (is_spine and include_binding_hardware and w_mm >= 8.5) else art_style
             panel_back_z0 = 0.0 if panel_style == "raised_relief" else art_d
-            bot_backing = _build_split_backing_with_tabs(w_mm, bot_h_mm, panel_back_z0, back_z1, is_bottom_half=True, is_spine=is_spine, clearance_mm=split_clearance_mm)
-            top_backing = _build_split_backing_with_tabs(w_mm, top_h_mm, panel_back_z0, back_z1, is_bottom_half=False, is_spine=is_spine, clearance_mm=split_clearance_mm)
+            panel_chamfer = 0.0 if panel_style == "raised_relief" else edge_chamfer_mm
+            if base_name == "front_cover":
+                bot_rc, top_rc = (False, True, False, False), (False, False, True, False)
+                bot_ce, top_ce = (False, True, True, False), (False, True, False, True)
+                cr = corner_radius_mm
+            elif base_name == "back_cover":
+                bot_rc, top_rc = (True, False, False, False), (False, False, False, True)
+                bot_ce, top_ce = (True, False, True, False), (True, False, False, True)
+                cr = corner_radius_mm
+            else:
+                bot_rc = top_rc = (False, False, False, False)
+                bot_ce = top_ce = (False, False, False, False)
+                cr = 0.0
+
+            bot_backing = _build_split_backing_with_tabs(
+                w_mm, bot_h_mm, panel_back_z0, back_z1, is_bottom_half=True, is_spine=is_spine,
+                clearance_mm=split_clearance_mm,
+                corner_radius_mm=cr, round_corners=bot_rc,
+                edge_chamfer_mm=panel_chamfer, chamfer_edges=bot_ce,
+            )
+            top_backing = _build_split_backing_with_tabs(
+                w_mm, top_h_mm, panel_back_z0, back_z1, is_bottom_half=False, is_spine=is_spine,
+                clearance_mm=split_clearance_mm,
+                corner_radius_mm=cr, round_corners=top_rc,
+                edge_chamfer_mm=panel_chamfer, chamfer_edges=top_ce,
+            )
 
             parts[f"{base_name}_bottom"] = build_colored_panel(
-                bot_lbl, w_mm, bot_h_mm, shell_t, art_depth_mm, panel_style, bg_slot, 0.0, 0.0, bot_extras, custom_backing=bot_backing
+                bot_lbl, w_mm, bot_h_mm, shell_t, art_depth_mm, panel_style, bg_slot, 0.0, 0.0, bot_extras,
+                custom_backing=bot_backing, corner_radius_mm=cr, round_corners=bot_rc,
             )
             parts[f"{base_name}_top"] = build_colored_panel(
-                top_lbl, w_mm, top_h_mm, shell_t, art_depth_mm, panel_style, bg_slot, 0.0, 0.0, top_extras, custom_backing=top_backing
+                top_lbl, w_mm, top_h_mm, shell_t, art_depth_mm, panel_style, bg_slot, 0.0, 0.0, top_extras,
+                custom_backing=top_backing, corner_radius_mm=cr, round_corners=top_rc,
             )
 
         max_part_h = max(top_h_mm, bot_h_mm) + 6.0  # includes male dovetail tab protrusion
@@ -625,6 +871,8 @@ def build_complete_cover_assembly(
             "spine_w_mm": round(spine_w_mm, 2),
             "shell_t_mm": round(shell_t, 2),
             "art_depth_mm": round(art_depth_mm, 2),
+            "corner_radius_mm": round(corner_radius_mm, 2),
+            "edge_chamfer_mm": round(edge_chamfer_mm, 2),
             "single_plate_spread_w_mm": round(single_plate_w, 2),
             "part_w_with_hinge_mm": round(part_w_with_hinge, 2),
             "max_part_h_mm": round(max_part_h, 2),
