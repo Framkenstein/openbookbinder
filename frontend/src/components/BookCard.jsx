@@ -1,24 +1,50 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Headphones, Sparkles, Printer } from 'lucide-react';
 
 export default function BookCard({ book, onSelect, rank }) {
   const score = book.popularity?.total_score ?? 0;
-  const thumbUrl = book.cover_url
+  const baseThumbUrl = book.cover_url
     ? `${book.cover_url}${book.cover_url.includes('?') ? '&' : '?'}thumb=1`
     : '';
+  const [imgSrc, setImgSrc] = useState(baseThumbUrl);
+  const [imgFailed, setImgFailed] = useState(false);
+  const [retried, setRetried] = useState(false);
+
+  const handleImgError = () => {
+    if (!retried && baseThumbUrl) {
+      setRetried(true);
+      setTimeout(() => {
+        setImgSrc(`${baseThumbUrl}&r=1`);
+      }, 900);
+    } else {
+      setImgFailed(true);
+    }
+  };
+
   return (
     <button
       onClick={() => onSelect(book)}
       className="group relative shrink-0 w-[168px] sm:w-[196px] lg:w-[214px] text-left focus:outline-none transition-transform duration-300 hover:-translate-y-1.5 hover:z-20"
     >
-      <div className="relative aspect-[7/10.2] rounded-xl overflow-hidden bg-[#14161D] border border-[#272B38] group-hover:border-[#E5A93C] shadow-lg group-hover:shadow-[#E5A93C]/20 transition-all">
-        <img
-          src={thumbUrl}
-          alt={book.title}
-          loading="lazy"
-          decoding="async"
-          className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-        />
+      <div
+        className="relative aspect-[7/10.2] rounded-xl overflow-hidden bg-[#14161D] border border-[#272B38] group-hover:border-[#E5A93C] shadow-lg group-hover:shadow-[#E5A93C]/20 transition-all"
+        style={{ backgroundColor: book.cover_palette?.[0] || '#14161D' }}
+      >
+        {!imgFailed && imgSrc ? (
+          <img
+            src={imgSrc}
+            alt={book.title}
+            loading="lazy"
+            decoding="async"
+            onError={handleImgError}
+            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+          />
+        ) : (
+          <div className="w-full h-full flex flex-col items-center justify-center p-4 text-center">
+            <div className="font-serif text-base font-bold text-[#F5F1E8] line-clamp-3">{book.title}</div>
+            <div className="text-[10px] uppercase tracking-wider text-[#E5A93C] mt-2">{book.author}</div>
+          </div>
+        )}
 
         {/* Rank numeral badge for top picks */}
         {typeof rank === 'number' && (

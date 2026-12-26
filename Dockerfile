@@ -11,10 +11,12 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/ ./backend/
+COPY scripts/prewarm_covers.py ./scripts/prewarm_covers.py
 COPY data/catalog_1000.json ./data/catalog_1000.json
 COPY data/raw_artwork/ ./data/raw_artwork/
 COPY data/bespoke_art/ ./data/bespoke_art/
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
+RUN python -m scripts.prewarm_covers
 
 ENV PORT=8000
 EXPOSE 8000

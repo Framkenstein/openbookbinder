@@ -30,6 +30,7 @@ from backend.catalog.popularity import compute_shelf_weights, score_and_sort_boo
 from backend.catalog.sources import CatalogStore, fetch_librivox_audiobook, search_gutendex
 from backend.config import (
     BRAND_INFO,
+    COVERS_DIR,
     EXPORTS_DIR,
     FILAMENT_PALETTES,
     FRONTEND_DIST,
@@ -247,23 +248,33 @@ def get_cover_png(
         raise HTTPException(status_code=404, detail="Book not found")
     cache_hdr = {"Cache-Control": "public, max-age=86400, immutable"}
     if face == "front":
-        if mode in ("artwork_framed", "artwork_fullbleed") and get_cached_raw_artwork(book.id) is None:
-            # Only fetch remote artwork synchronously when NOT rendering small card thumbs
-            # (keeps phone scrolling instantaneous for all 1,050 books!)
-            if not thumb:
-                fetch_real_artwork_sync(book)
-        out = get_or_generate_cover(book, face="front")
-        full_target = out.parent / f"{book.id}_front_{mode}_{colors}.png"
-        if not full_target.exists():
+        import os
+
+        full_target = COVERS_DIR / f"{book.id}_front_{mode}_{colors}.png"
+        thumb_target = COVERS_DIR / f"{book.id}_front_{mode}_{colors}_t.webp"
+
+        if thumb and thumb_target.exists() and thumb_target.stat().st_size > 200:
+            return FileResponse(thumb_target, media_type="image/webp", headers=cache_hdr)
+        if not thumb and full_target.exists() and full_target.stat().st_size > 500:
+            return FileResponse(full_target, media_type="image/png", headers=cache_hdr)
+
+        # Render ONCE atomically (zero duplicate renders, zero blocking remote fetches!)
+        im = None
+        if not full_target.exists() or full_target.stat().st_size <= 500:
             im = render_front_cover(book, cover_mode=mode, num_colors=colors)
-            im.save(full_target, format="PNG")
+            tmp_png = full_target.with_suffix(f".{uuid.uuid4().hex[:6]}.tmp")
+            im.save(tmp_png, format="PNG")
+            os.replace(tmp_png, full_target)
         if thumb:
-            thumb_target = out.parent / f"{book.id}_front_{mode}_{colors}_t.webp"
-            if not thumb_target.exists():
-                with Image.open(full_target) as src:
-                    src.convert("RGB").resize((300, 437), Image.Resampling.LANCZOS).save(
-                        thumb_target, format="WEBP", quality=78, method=4
-                    )
+            if not thumb_target.exists() or thumb_target.stat().st_size <= 200:
+                src_im = im if im is not None else Image.open(full_target)
+                tmp_webp = thumb_target.with_suffix(f".{uuid.uuid4().hex[:6]}.tmp")
+                src_im.convert("RGB").resize((300, 437), Image.Resampling.LANCZOS).save(
+                    tmp_webp, format="WEBP", quality=78, method=4
+                )
+                os.replace(tmp_webp, thumb_target)
+                if im is None:
+                    src_im.close()
             return FileResponse(thumb_target, media_type="image/webp", headers=cache_hdr)
         return FileResponse(full_target, media_type="image/png", headers=cache_hdr)
     path = get_or_generate_cover(book, face=face)
