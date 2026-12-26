@@ -22,7 +22,11 @@ from backend.catalog.artwork_fetcher import (
     map_bespoke_art_to_palette,
     stylize_artwork_for_3d,
 )
-from backend.catalog.ornate_covers import has_ornate_illustration, render_ornate_illustration
+from backend.catalog.ornate_covers import (
+    has_ornate_illustration,
+    pick_ornate_for_book,
+    render_ornate_illustration,
+)
 from backend.config import COVERS_DIR
 from backend.models import BookRecord
 
@@ -245,22 +249,16 @@ def render_front_cover(
                 is_bespoke = True
             except Exception:
                 raw_art = None
-        if raw_art is None and has_ornate_illustration(book.id):
+        if raw_art is None and cover_mode in ("artwork_framed", "artwork_fullbleed"):
             is_ornate = True
-        if raw_art is None and not is_ornate:
-            cached = get_cached_raw_artwork(book.id)
-            if cached:
-                try:
-                    raw_art = Image.open(cached).convert("RGB")
-                except Exception:
-                    raw_art = None
+            ornate_key = pick_ornate_for_book(book)
 
     # FULL-BLEED ARTWORK (edge-to-edge 2/3/4-color screenprint!)
     if cover_mode == "artwork_fullbleed":
         if is_bespoke and raw_art is not None:
             return map_bespoke_art_to_palette(raw_art, pal, num_colors=target_k, target_size=(w, h))
         if is_ornate:
-            return render_ornate_illustration(book.id, pal, size=(w, h))
+            return render_ornate_illustration(ornate_key, pal, size=(w, h))
         if raw_art is not None:
             return stylize_artwork_for_3d(raw_art, pal, num_colors=target_k, target_size=(w, h))
 
@@ -315,7 +313,7 @@ def render_front_cover(
         if is_bespoke and raw_art is not None:
             stylized = map_bespoke_art_to_palette(raw_art, ordered, num_colors=target_k, target_size=(art_w, art_h))
         elif is_ornate:
-            stylized = render_ornate_illustration(book.id, ordered, size=(art_w, art_h))
+            stylized = render_ornate_illustration(ornate_key, ordered, size=(art_w, art_h))
         else:
             stylized = stylize_artwork_for_3d(raw_art, ordered, num_colors=target_k, target_size=(art_w, art_h))
         img.paste(stylized, (art_x, art_top))
@@ -583,8 +581,8 @@ def render_exact_print_labels(
             raw_art = Image.open(bespoke_path).convert("RGB")
             from backend.catalog.artwork_fetcher import map_bespoke_art_to_palette
             art_im = map_bespoke_art_to_palette(raw_art, ordered, num_colors=k, target_size=(art_w, art_h))
-        elif cover_mode == "artwork_framed" and has_ornate_illustration(book.id):
-            art_im = render_ornate_illustration(book.id, ordered, size=(art_w, art_h))
+        elif cover_mode == "artwork_framed":
+            art_im = render_ornate_illustration(pick_ornate_for_book(book), ordered, size=(art_w, art_h))
         else:
             raw_full = render_front_cover(book, palette_override=ordered, size=(w, h), cover_mode=cover_mode, num_colors=k)
             art_im = raw_full.crop((art_x, art_top, art_x + art_w, art_top + art_h))

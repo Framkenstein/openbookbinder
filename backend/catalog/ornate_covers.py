@@ -503,6 +503,46 @@ def has_ornate_illustration(book_id: str) -> bool:
     return book_id in _DRAWERS
 
 
+def pick_ornate_for_book(book) -> str:
+    """Smartly match ANY of the 1,050+ books to the richest matching ornate 3-color illustration."""
+    if book.id in _DRAWERS:
+        return book.id
+    text = f"{book.title} {' '.join(book.genres or [])} {book.description or ''}".lower()
+    if any(k in text for k in ("sea", "ocean", "whale", "ship", "pirate", "island", "voyage", "sailor", "mariner", "navy")):
+        return "gb-2701"
+    if any(k in text for k in ("garden", "rose", "flower", "botanical", "blossom", "meadow")):
+        return "gb-113"
+    if any(k in text for k in ("christmas", "winter", "snow", "holiday", "eve", "carol", "santa", "gloucester")):
+        return "gb-46"
+    if any(k in text for k in ("jungle", "tiger", "wolf", "lion", "fable", "aesop", "safari", "wild", "elephant")):
+        return "gb-236"
+    if any(k in text for k in ("river", "willow", "duck", "pond", "lake", "brook", "frog", "water", "boat")):
+        return "gb-289"
+    if any(k in text for k in ("moon", "star", "night", "mother goose", "nursery", "sleep", "bedtime", "dream", "owl", "sky")):
+        return "gb-16"
+    if any(k in text for k in ("time", "clock", "science", "machine", "future", "space", "mars", "planet", "astron")):
+        return "gb-35"
+    if any(k in text for k in ("mystery", "detective", "murder", "crime", "clue", "police", "secret", "spy")):
+        return "gb-1661"
+    if any(k in text for k in ("war", "battle", "sword", "army", "soldier", "knight", "military", "history", "empire", "strategy")):
+        return "gb-132"
+    if any(k in text for k in ("philosophy", "rome", "greek", "republic", "ethics", "stoic", "wisdom", "essay", "plato", "seneca")):
+        return "gb-2680"
+    if any(k in text for k in ("love", "romance", "marriage", "bride", "heart", "sonnet", "verse", "poet", "romeo", "juliet")):
+        return "gb-1513"
+    if any(k in text for k in ("gothic", "ghost", "haunt", "castle", "manor", "horror", "terror", "dark", "vampire", "mice")):
+        return "gb-1260"
+    if any(k in text for k in ("portrait", "mirror", "art", "beauty", "vanity", "theater", "drama", "play", "comedy", "tragedy")):
+        return "gb-174"
+    if any(k in text for k in ("jazz", "city", "york", "america", "wealth", "society", "modern", "novel")):
+        return "gb-64317"
+    if any(k in text for k in ("mountain", "eagle", "dawn", "sun", "journey", "quest", "pilgrim", "spirit")):
+        return "gb-1998"
+    # Deterministic rich fallback rotation (NEVER a bare empty circle!)
+    pool = list(_DRAWERS.keys())
+    return pool[sum(ord(c) for c in book.id) % len(pool)]
+
+
 def render_ornate_illustration(
     book_id: str,
     palette_hex: List[str],
