@@ -320,21 +320,16 @@ def render_front_cover(
             stylized = stylize_artwork_for_3d(raw_art, ordered, num_colors=target_k, target_size=(art_w, art_h))
         img.paste(stylized, (art_x, art_top))
 
-        # Author bar cleanly below illustration
-        f_author = _load_font(max(22, int(w * 0.044)), serif=False, bold=True)
+        # Author bar cleanly centered in bottom margin (website stays on back cover only!)
+        f_author = _load_font(max(24, int(w * 0.048)), serif=False, bold=True)
         author_text = book.author.upper()
         ab = draw.textbbox((0, 0), author_text, font=f_author)
         aw = ab[2] - ab[0]
         if aw > w * 0.78:
-            f_author = _load_font(max(18, int(w * 0.036)), serif=False, bold=True)
+            f_author = _load_font(max(20, int(w * 0.038)), serif=False, bold=True)
             ab = draw.textbbox((0, 0), author_text, font=f_author)
             aw = ab[2] - ab[0]
-        draw.text(((w - aw) // 2, int(h * 0.855)), author_text, fill=c_ink, font=f_author)
-
-        f_imp = _load_font(max(14, w // 40), serif=False, bold=True)
-        imp = "OPENBOOKBINDER.COM"
-        ib = draw.textbbox((0, 0), imp, font=f_imp)
-        draw.text(((w - (ib[2] - ib[0])) // 2, int(h * 0.905)), imp, fill=c_accent, font=f_imp)
+        draw.text(((w - aw) // 2, int(h * 0.858)), author_text, fill=c_ink, font=f_author)
         return img
 
     # FALLBACK / GEOMETRIC CREST MODE
@@ -614,10 +609,6 @@ def render_exact_print_labels(
             badge = f"OBB  •  {abs(book.year)} {'BCE' if (book.year or 0) < 0 else ''}".strip() if book.year else "OPENBOOKBINDER"
             bb = d.textbbox((0, 0), badge, font=f_small)
             d.text(((w - (bb[2] - bb[0])) // 2, int(h * 0.095)), badge, fill=255, font=f_small)
-            f_imp = _load_font(max(13, w // 44), serif=False, bold=True)
-            imp = "OPENBOOKBINDER.COM"
-            ib = d.textbbox((0, 0), imp, font=f_imp)
-            d.text(((w - (ib[2] - ib[0])) // 2, int(h * 0.888)), imp, fill=255, font=f_imp)
 
         # Stamp ALL title & author letters strictly onto pure CREAM INK slot (ZERO YELLOW HALO!)
         def draw_ink_text(d):
@@ -636,7 +627,7 @@ def render_exact_print_labels(
                 f_author = _load_font(max(20, int(w * 0.038)), serif=False, bold=True)
                 ab = d.textbbox((0, 0), atxt, font=f_author)
                 aw = ab[2] - ab[0]
-            d.text(((w - aw) // 2, int(h * 0.828)), atxt, fill=255, font=f_author)
+            d.text(((w - aw) // 2, int(h * 0.842)), atxt, fill=255, font=f_author)
 
         stamp_mask(draw_accent_shapes, acc_idx, threshold=100)
         stamp_mask(draw_ink_text, ink_idx, threshold=90)
