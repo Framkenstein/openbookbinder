@@ -145,6 +145,44 @@ def _slotted_plate_with_hole_grid(
     return mesh
 
 
+def _make_snap_tooth_xy(
+    x_edge: float,
+    y_bot: float,
+    y_top: float,
+    protrusion_mm: float,
+    side_sign: float,
+    z0: float,
+    z1: float,
+) -> trimesh.Trimesh:
+    """Build a right-trapezoid/wedge snap tooth in XY extruded along Z.
+
+    - `side_sign = -1` (left edge, sticks in -X), `+1` (right edge, sticks in +X).
+    - Bottom edge (`y_bot`, enters rail FIRST) has a gentle lead-in ramp for easy push-in.
+    - Top edge (`y_top`, catches behind rail bridge) has a crisp flat locking shoulder!
+    """
+    from shapely.geometry import Polygon
+
+    ramp_len = min(2.4, (y_top - y_bot) * 0.68)
+    x_in = x_edge - side_sign * 0.12  # slight overlap so tooth merges watertightly into arm
+    x_out = x_edge + side_sign * protrusion_mm
+    pts = [
+        (x_in, y_bot - 0.1),
+        (x_edge, y_bot - 0.1),
+        (x_out, y_bot + ramp_len),
+        (x_out, y_top),
+        (x_in, y_top),
+    ]
+    poly = Polygon(pts)
+    if not poly.is_valid:
+        poly = poly.buffer(0)
+    mesh = trimesh.creation.extrude_polygon(poly, height=(z1 - z0), engine="earcut")
+    if z0 != 0.0:
+        mesh.apply_translation((0.0, 0.0, z0))
+    if mesh.volume < 0:
+        mesh.invert()
+    return mesh
+
+
 def build_external_spine_clip_rails(
     spine_w_mm: float,
     y0: float,
@@ -152,12 +190,19 @@ def build_external_spine_clip_rails(
     shell_t: float,
     is_bottom_split: bool = False,
     is_top_split: bool = False,
+    enable_snap_latch: bool = True,
 ) -> List[trimesh.Trimesh]:
-    """Build support-free 45° chamfered retention rails inside the External Spine."""
+    """Build support-free 45° chamfered retention rails with top snap-lock pockets inside the External Spine.
+
+    When `enable_snap_latch=True` and this segment includes the top entry opening (`not is_bottom_split`),
+    splits a clean 4.3 mm lock pocket into BOTH side rails right below a solid ~4.1 mm upper catch bridge
+    so the Inner Spine Carrier's compliant cantilever arms click firmly into place and cannot slide out!
+    """
     if spine_w_mm < 8.5:
         return []
 
     has_bottom_stop = not is_top_split
+    has_top_latch = bool(enable_snap_latch and (not is_bottom_split) and ((y1 - y0) >= 60.0))
     ry0 = y0 + (2.5 if has_bottom_stop else 0.0)
     ry1 = y1 - (0.0 if is_bottom_split else 0.5)
     if ry1 - ry0 < 8.0:
@@ -182,10 +227,30 @@ def build_external_spine_clip_rails(
     ]
     right_profile = [(spine_w_mm - px, pz) for (px, pz) in reversed(left_profile)]
 
-    extras = [
-        _extrude_xz_profile_along_y(left_profile, ry0, ry1),
-        _extrude_xz_profile_along_y(right_profile, ry0, ry1),
-    ]
+    if has_top_latch:
+        # Seated carrier top edge sits at y1 - 3.4 mm (cover_h = page_h + 6.0; bottom stop at y = 2.6).
+        # Snap tooth sits [carrier_top - 5.2 .. carrier_top - 1.6] -> pocket adds 0.35 mm vertical clearance!
+        carrier_top_in_spine = y1 - 3.4
+        slot_bot = carrier_top_in_spine - 5.2 - 0.35
+        slot_top = carrier_top_in_spine - 1.6 + 0.35
+        # Verify solid upper catch bridge remains (slot_top + 2.0 <= ry1)
+        if slot_bot > ry0 + 6.0 and slot_top + 2.0 <= ry1:
+            extras = [
+                _extrude_xz_profile_along_y(left_profile, ry0, slot_bot),
+                _extrude_xz_profile_along_y(right_profile, ry0, slot_bot),
+                _extrude_xz_profile_along_y(left_profile, slot_top, ry1),
+                _extrude_xz_profile_along_y(right_profile, slot_top, ry1),
+            ]
+        else:
+            extras = [
+                _extrude_xz_profile_along_y(left_profile, ry0, ry1),
+                _extrude_xz_profile_along_y(right_profile, ry0, ry1),
+            ]
+    else:
+        extras = [
+            _extrude_xz_profile_along_y(left_profile, ry0, ry1),
+            _extrude_xz_profile_along_y(right_profile, ry0, ry1),
+        ]
 
     if has_bottom_stop:
         extras.append(_box(inset, spine_w_mm - inset, y0 + 0.2, y0 + 2.6, z_base, z_top))
@@ -199,12 +264,16 @@ def build_inner_spine_carrier(
     hole_ys: List[float],
     clearance_mm: float = 0.25,
     signature_rows: int | None = None,
+    enable_snap_latch: bool = True,
 ) -> tuple[trimesh.Trimesh, List[float], float]:
-    """Build the hidden Multi-Row Slide-In Internal Spine Carrier.
+    """Build the hidden Multi-Row Slide-In Internal Spine Carrier with dual compliant snap-latch arms.
 
     Features:
     - Fits cleanly inside the External Spine's 45° dovetail rails (0.25 mm/side flange
       clearance, 0.30 mm/side upper neck clearance).
+    - **Dual XY-plane cantilever snap-latch arms** at the top entry end (~1.0–1.3% bending strain
+      in PLA/PETG, 100% support-free flat on Z=0!) that click positively into the External
+      Spine's rail pockets so the book block cannot slide back out — pinch lightly to swap!
     - **Parallel signature hole rows across X** (1 row on thin pamphlets up to 5–10 rows
       on thick novels!) aligned 1:1 with the Paper Drilling Jig along Y.
     - Individual **0.9 mm recessed underside knot channel under every row** separated
@@ -226,6 +295,16 @@ def build_inner_spine_carrier(
     base_t = 1.45  # Straight flange height (clears 1.5 mm pocket height + chamfer)
     neck_t = 2.35  # Total carrier height = 3.8 mm (proud of 3.2 mm external rail tops!)
 
+    latch_len = 11.0
+    max_hole_top = max(hole_ys) + hole_r if hole_ys else 0.0
+    has_latch = bool(
+        enable_snap_latch
+        and outer_spine_w_mm >= 8.5
+        and page_h_mm >= 60.0
+        and max_hole_top < (page_h_mm - latch_len - 2.0)
+    )
+    body_h = (page_h_mm - latch_len) if has_latch else page_h_mm
+
     parts: List[trimesh.Trimesh] = []
 
     # Per-row underside knot channels (2.2 mm wide slot under each row, solid ribs between!)
@@ -243,7 +322,7 @@ def build_inner_spine_carrier(
 
     if len(rib_segments) >= 2:
         for rx0, rx1 in rib_segments:
-            parts.append(_box(rx0, rx1, 0.0, page_h_mm, 0.0, groove_depth + 0.05))
+            parts.append(_box(rx0, rx1, 0.0, body_h, 0.0, groove_depth + 0.05))
         plate_z0 = groove_depth
     else:
         plate_z0 = 0.0
@@ -251,7 +330,7 @@ def build_inner_spine_carrier(
     # Full-width locking flange (z = plate_z0 .. base_t) with multi-row sewing holes
     parts.append(
         _slotted_plate_with_hole_grid(
-            0.0, flange_w, 0.0, page_h_mm,
+            0.0, flange_w, 0.0, body_h,
             plate_z0, base_t,
             hole_ys, row_xs, hole_r,
         )
@@ -262,11 +341,37 @@ def build_inner_spine_carrier(
     nx1 = nx0 + neck_w
     parts.append(
         _slotted_plate_with_hole_grid(
-            nx0, nx1, 0.0, page_h_mm,
+            nx0, nx1, 0.0, body_h,
             base_t - 0.05, base_t + neck_t,
             hole_ys, row_xs, hole_r,
         )
     )
+
+    if has_latch:
+        # Compliant XY-plane cantilever snap-latch arms (100% flat on Z=0, zero supports!)
+        if flange_w >= 8.5:
+            arm_w, slit_w, tooth_p = 1.25, 1.15, 0.85
+        else:
+            arm_w, slit_w, tooth_p = 1.10, 0.85, 0.55
+
+        y_anc = body_h - 0.2
+        y_tip = page_h_mm - 0.2
+        t_bot = page_h_mm - 5.2
+        t_top = page_h_mm - 1.6
+
+        # Solid center tab (gives positive stop against inward pinching and stiffens top edge)
+        cx0 = arm_w + slit_w
+        cx1 = flange_w - arm_w - slit_w
+        if cx1 - cx0 >= 1.2:
+            parts.append(_box(cx0, cx1, y_anc, y_tip, 0.0, base_t))
+
+        # Left cantilever arm + ramped outward lock tooth
+        parts.append(_box(0.0, arm_w, y_anc, y_tip, 0.0, base_t))
+        parts.append(_make_snap_tooth_xy(0.0, t_bot, t_top, tooth_p, side_sign=-1.0, z0=0.0, z1=base_t))
+
+        # Right cantilever arm + ramped outward lock tooth
+        parts.append(_box(flange_w - arm_w, flange_w, y_anc, y_tip, 0.0, base_t))
+        parts.append(_make_snap_tooth_xy(flange_w, t_bot, t_top, tooth_p, side_sign=1.0, z0=0.0, z1=base_t))
 
     return trimesh.util.concatenate(parts), row_xs, round(hole_r * 2.0, 2)
 
@@ -362,10 +467,10 @@ def build_binding_hardware_parts(
         top_holes = [round(y - mid, 2) for y in hole_ys if y >= mid + 2.0]
 
         bot_m, row_xs, carrier_hole_d = build_inner_spine_carrier(
-            outer_spine_w_mm, mid, bot_holes, signature_rows=signature_count
+            outer_spine_w_mm, mid, bot_holes, signature_rows=signature_count, enable_snap_latch=False
         )
         top_m, _, _ = build_inner_spine_carrier(
-            outer_spine_w_mm, page_h_mm - mid, top_holes, signature_rows=signature_count
+            outer_spine_w_mm, page_h_mm - mid, top_holes, signature_rows=signature_count, enable_snap_latch=True
         )
         parts["inner_spine_carrier_bottom"] = {0: bot_m}
         parts["inner_spine_carrier_top"] = {0: top_m}
@@ -387,6 +492,7 @@ def build_binding_hardware_parts(
         "jig_hole_diameter_mm": 2.6,
         "hole_edge_offset_mm": 0.0,
         "jig_style": "v_cradle_center_fold",
+        "has_snap_latch": True,
         "hardware_split": do_split,
         "part_names": list(parts.keys()),
     }

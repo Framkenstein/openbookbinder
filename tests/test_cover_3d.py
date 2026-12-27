@@ -444,6 +444,59 @@ def test_rounded_outer_corners_and_chamfer_uncut_and_split():
     assert any(v[0] > 141.9 and 110.5 < v[1] < 111.5 for v in fbv)
 
 
+def test_spine_snap_latch_geometry_and_alignment():
+    """Verify dual cantilever snap-latch arms protrude on carrier top and align 1:1
+    with the split lock pockets + upper catch bridge inside OBB_spine (uncut & split)."""
+    import numpy as np
+    from backend.cover_3d.binding_hardware import (
+        build_binding_hardware_parts,
+        build_external_spine_clip_rails,
+    )
+
+    outer_w = 29.3
+    page_h = 155.0
+    cover_h = page_h + 6.0  # 161.0 mm
+    shell_t = 2.4
+
+    hw = build_binding_hardware_parts(outer_w, page_h, text_block_mm=25.5, auto_split=False)
+    assert hw["has_snap_latch"] is True
+    carrier = hw["parts"]["inner_spine_carrier"][0]
+    cv = carrier.vertices
+
+    # Normal body flange width = outer_w - 2.8 - 0.5 = 26.0 mm; teeth protrude +0.85 mm per side -> 27.7 mm!
+    flange_w = outer_w - 3.3
+    assert float(cv[:, 0].min()) < -0.75, "Left snap tooth missing!"
+    assert float(cv[:, 0].max()) > flange_w + 0.75, "Right snap tooth missing!"
+
+    # Verify teeth sit cleanly in top empty zone [page_h - 5.2 .. page_h - 1.6]
+    tooth_verts = cv[cv[:, 0] < -0.1]
+    assert float(tooth_verts[:, 1].min()) >= page_h - 5.5
+    assert float(tooth_verts[:, 1].max()) <= page_h - 1.4
+
+    # Verify OBB_spine rails split into 4 segments (2 lower + 2 upper catch bridges) + 1 bottom stop = 5 meshes!
+    rails = build_external_spine_clip_rails(outer_w, 0.0, cover_h, shell_t, is_bottom_split=False, is_top_split=False)
+    assert len(rails) == 5, f"Expected 5 rail/stop meshes with snap pockets, got {len(rails)}"
+
+    # Confirm the pocket gap inside the rail clears the seated tooth [2.6 + page_h - 5.2 .. 2.6 + page_h - 1.6]
+    seat_tooth_bot = 2.6 + page_h - 5.2
+    seat_tooth_top = 2.6 + page_h - 1.6
+    left_lower = rails[0]
+    left_upper = rails[2]
+    assert float(left_lower.vertices[:, 1].max()) < seat_tooth_bot - 0.15
+    assert float(left_upper.vertices[:, 1].min()) > seat_tooth_top + 0.15
+    # Solid upper catch bridge >= 3.0 mm long!
+    assert (float(left_upper.vertices[:, 1].max()) - float(left_upper.vertices[:, 1].min())) >= 3.0
+
+    # Confirm auto-split top half also gets snap pockets + matching top carrier teeth!
+    hw_split = build_binding_hardware_parts(18.0, 215.9, text_block_mm=14.0, bed_y_mm=180.0, auto_split=True)
+    assert hw_split["hardware_split"] is True
+    assert float(hw_split["parts"]["inner_spine_carrier_bottom"][0].vertices[:, 0].min()) >= -0.01
+    assert float(hw_split["parts"]["inner_spine_carrier_top"][0].vertices[:, 0].min()) < -0.75
+    top_rails = build_external_spine_clip_rails(18.0, 0.0, 111.0, shell_t, is_bottom_split=False, is_top_split=True)
+    assert len(top_rails) == 4  # 2 lower + 2 upper catch bridges (no bottom stop on top half!)
+
+
+
 
 
 

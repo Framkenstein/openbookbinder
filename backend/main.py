@@ -706,7 +706,7 @@ async def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
             f"No-Glue Multi-Row Sewn Binding Included ({hw['row_count']} signature rows × {hw['hole_count']} holes = {hw['total_holes']} total): "
             f"1) Sort your printed sheets by their faint 'SIG X/Y' bottom-margin tag into neat folded pamphlets. "
             f"2) Open each pamphlet like a V inside the 90° V-cradle OBB_paper_drill_jig (on scrap cardboard) and punch/drill straight down the EXACT center fold crease (Ø{hw['jig_hole_diameter_mm']} mm holes, 180° lie-flat!). "
-            f"3) Sew each pamphlet onto OBB_inner_spine_carrier's parallel rows (Ø{hw['hole_diameter_mm']} mm bores; knots hide flush in per-row underside grooves) and slide into OBB_spine's 45° clip rails!"
+            f"3) Sew each pamphlet onto OBB_inner_spine_carrier's parallel rows (Ø{hw['hole_diameter_mm']} mm bores; knots hide flush in per-row underside grooves), slide it down OBB_spine's 45° clip rails until the dual top snap-latch tabs CLICK into the lock pockets (pinch lightly to release/swap)!"
         )
     tips.append(str(assembly["bed_check"]["status"]))
 
