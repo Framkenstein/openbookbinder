@@ -626,12 +626,23 @@ def render_exact_print_labels(
             raw_full = render_front_cover(book, palette_override=ordered, size=(w, h), cover_mode=cover_mode, num_colors=k)
             art_im = raw_full.crop((art_x, art_top, art_x + art_w, art_top + art_h))
 
-        # Quantize strictly the illustration region (zero impact on text!)
+        # Quantize strictly the illustration region (zero impact on text! Per-color loop avoids
+        # 133+ MB 4D broadcast arrays that OOM-crashed Render's 512 MB container on full-bleed!)
         pal_rgb = np.asarray([_hex_to_rgb(c) for c in ordered], dtype=np.float32)
         art_arr = np.asarray(art_im.convert("RGB"), dtype=np.float32)
-        weights = np.array([0.30, 0.59, 0.11], dtype=np.float32)
-        diff = (art_arr[:, :, None, :] - pal_rgb[None, None, :, :]) * weights[None, None, None, :]
-        art_lbl = np.argmin(np.sum(diff * diff, axis=-1), axis=-1).astype(np.uint8)
+        best_d = np.full(art_arr.shape[:2], np.inf, dtype=np.float32)
+        art_lbl = np.zeros(art_arr.shape[:2], dtype=np.uint8)
+        for idx in range(len(pal_rgb)):
+            c = pal_rgb[idx]
+            d = (
+                ((art_arr[:, :, 0] - c[0]) * 0.30) ** 2
+                + ((art_arr[:, :, 1] - c[1]) * 0.59) ** 2
+                + ((art_arr[:, :, 2] - c[2]) * 0.11) ** 2
+            )
+            better = d < best_d
+            best_d[better] = d[better]
+            art_lbl[better] = idx
+        del art_arr, best_d
         labels[art_top : art_top + art_h, art_x : art_x + art_w] = art_lbl
 
         # Stamp outer frame + mat border strictly onto ACCENT slot (zero halo!)

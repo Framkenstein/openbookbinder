@@ -531,31 +531,20 @@ async def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
         )
         palette_names = [f"AMS Slot {i+1}" for i in range(len(palette_hex))]
 
-    # Load user-uploaded cover images OR real public-domain artwork simplified to 2–4 colors!
+    # Load user-uploaded cover images only when provided (avoid throwing away 3 full PIL renders!)
     front_img: Optional[Image.Image] = decode_data_url_image(req.front_cover_data_url) if req.front_cover_data_url else None
     back_img: Optional[Image.Image] = decode_data_url_image(req.back_cover_data_url) if req.back_cover_data_url else None
 
-    if front_img is None:
-        if req.cover_mode in ("artwork_framed", "artwork_fullbleed") and get_cached_raw_artwork(book.id) is None:
+    if front_img is None and req.cover_mode in ("artwork_framed", "artwork_fullbleed"):
+        if get_bespoke_artwork(book.id) is None and get_cached_raw_artwork(book.id) is None:
             fetch_real_artwork_sync(book)
-        front_img = render_front_cover(
-            book,
-            palette_override=palette_hex,
-            cover_mode=req.cover_mode,
-            num_colors=req.num_colors,
-        )
-    if back_img is None:
-        back_img = render_back_cover(book, palette_override=palette_hex)
-    spine_img = render_spine_strip(
-        book,
-        palette_override=palette_hex,
-        title_override=req.spine_title_override,
-    )
 
     # If user uploaded custom art and requested > palette length, auto-extract dominant colors
     if req.front_cover_data_url and not req.palette_id and not req.custom_palette:
-        palette_hex = extract_palette([front_img, back_img], num_colors=req.num_colors)
-        palette_names = [f"Extracted Slot {i+1}" for i in range(len(palette_hex))]
+        tmp_imgs = [im for im in (front_img, back_img) if im is not None]
+        if tmp_imgs:
+            palette_hex = extract_palette(tmp_imgs, num_colors=req.num_colors)
+            palette_names = [f"Extracted Slot {i+1}" for i in range(len(palette_hex))]
     else:
         while len(palette_hex) < req.num_colors and req.num_colors <= 8:
             palette_hex.append(["#D8D2C5", "#6B7280", "#C89B3C", "#4A7A58"][len(palette_hex) % 4])
@@ -632,6 +621,9 @@ async def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
         edge_chamfer_mm=req.edge_chamfer_mm,
     )
 
+    del front_labels, back_labels, spine_labels, front_img, back_img
+    import gc
+
     job_id = f"cover_{uuid.uuid4().hex[:10]}"
     job_dir = EXPORTS_DIR / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
@@ -692,6 +684,8 @@ async def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
         threemf_path=threemf_path,
         readme_text=readme,
     )
+    assembly["parts"].clear()
+    gc.collect()
 
     tips = [
         f"Load these {len(palette_hex)} filaments into your AMS / AMS Lite / MMU slots in order: " + ", ".join(palette_names) + ".",

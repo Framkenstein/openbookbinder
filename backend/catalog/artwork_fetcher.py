@@ -55,10 +55,20 @@ def map_bespoke_art_to_palette(
 
     arr = np.asarray(img, dtype=np.float32)
     pal_rgb = np.asarray([_hex_to_rgb(c) for c in ordered_pal[:n]], dtype=np.float32)
-    # Match using Euclidean RGB distance weighted slightly for human perception
-    weights = np.array([0.30, 0.59, 0.11], dtype=np.float32)
-    diff = (arr[:, :, None, :] - pal_rgb[None, None, :, :]) * weights[None, None, None, :]
-    labels = np.argmin(np.sum(diff * diff, axis=-1), axis=-1)
+    # Per-color distance loop uses ~5 MB instead of allocating a 133–180 MB 4D broadcast
+    # array (which OOM-crashed Render's 512 MB container on full-bleed covers!).
+    best_dist = np.full((th, tw), np.inf, dtype=np.float32)
+    labels = np.zeros((th, tw), dtype=np.uint8)
+    for idx in range(n):
+        c = pal_rgb[idx]
+        d = (
+            ((arr[:, :, 0] - c[0]) * 0.30) ** 2
+            + ((arr[:, :, 1] - c[1]) * 0.59) ** 2
+            + ((arr[:, :, 2] - c[2]) * 0.11) ** 2
+        )
+        better = d < best_dist
+        best_dist[better] = d[better]
+        labels[better] = idx
     out = pal_rgb[labels].astype(np.uint8)
     return Image.fromarray(out, mode="RGB").filter(ImageFilter.MedianFilter(size=3))
 
@@ -234,9 +244,18 @@ def stylize_artwork_for_3d(
     else:
         arr = np.asarray(smooth, dtype=np.float32)
         pal_rgb = np.asarray([_hex_to_rgb(c) for c in ordered_pal[:n]], dtype=np.float32)
-        weights = np.array([0.299, 0.587, 0.114], dtype=np.float32)
-        diff = (arr[:, :, None, :] - pal_rgb[None, None, :, :]) * weights[None, None, None, :]
-        labels = np.argmin(np.sum(diff * diff, axis=-1), axis=-1)
+        best_dist = np.full((th, tw), np.inf, dtype=np.float32)
+        labels = np.zeros((th, tw), dtype=np.uint8)
+        for idx in range(n):
+            c = pal_rgb[idx]
+            d = (
+                ((arr[:, :, 0] - c[0]) * 0.299) ** 2
+                + ((arr[:, :, 1] - c[1]) * 0.587) ** 2
+                + ((arr[:, :, 2] - c[2]) * 0.114) ** 2
+            )
+            better = d < best_dist
+            best_dist[better] = d[better]
+            labels[better] = idx
         out_arr = pal_rgb[labels].astype(np.uint8)
         return Image.fromarray(out_arr, mode="RGB").filter(ImageFilter.MedianFilter(size=3))
 

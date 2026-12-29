@@ -74,11 +74,13 @@ def _extract_smooth_polygons_mm(
     gh, gw = mask_bool.shape
     u8 = (mask_bool.astype(np.uint8)) * 255
 
-    # Upscale + light Gaussian smoothing removes pixel staircases without rounding small letter corners!
-    if upscale > 1:
-        uh, uw = gh * upscale, gw * upscale
+    # Skip 2x pixel upscale when already >=800 px (~0.11 mm/px, 3.6x finer than a 0.4 mm nozzle!)
+    # so intricate full-bleed covers don't blow past Render's 512 MB RAM ceiling.
+    eff_upscale = 1 if max(gw, gh) >= 800 else upscale
+    if eff_upscale > 1:
+        uh, uw = gh * eff_upscale, gw * eff_upscale
         u8 = cv2.resize(u8, (uw, uh), interpolation=cv2.INTER_LINEAR)
-        ksize = 3 if upscale == 2 else 5
+        ksize = 3 if eff_upscale == 2 else 5
         u8 = cv2.GaussianBlur(u8, (ksize, ksize), 0)
         _, u8 = cv2.threshold(u8, 127, 255, cv2.THRESH_BINARY)
     else:
@@ -86,6 +88,7 @@ def _extract_smooth_polygons_mm(
 
     # Pad 1px zero border so contours touching the cover frame edge close cleanly!
     padded = np.pad(u8, pad_width=1, mode="constant", constant_values=0)
+    del u8
 
     contours, hierarchy = cv2.findContours(
         padded, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE

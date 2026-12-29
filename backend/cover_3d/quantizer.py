@@ -105,11 +105,20 @@ def quantize_to_palette(
     arr = np.asarray(resized, dtype=np.float32)  # (H, W, 3)
 
     pal_rgb = np.asarray([hex_to_rgb(c) for c in palette_hex], dtype=np.float32)  # (K, 3)
-    # Squared Euclidean distance in RGB (weighted lightly for human luminance perception)
-    weights = np.array([0.299, 0.587, 0.114], dtype=np.float32)
-    diff = (arr[:, :, None, :] - pal_rgb[None, None, :, :]) * weights[None, None, None, :]
-    dist2 = np.sum(diff * diff, axis=-1)
-    labels = np.argmin(dist2, axis=-1).astype(np.uint8)
+    # Per-color distance loop uses minimal RAM instead of a 133+ MB 4D broadcast array.
+    best_dist = np.full((grid_h, grid_w), np.inf, dtype=np.float32)
+    labels = np.zeros((grid_h, grid_w), dtype=np.uint8)
+    for idx in range(len(pal_rgb)):
+        c = pal_rgb[idx]
+        d = (
+            ((arr[:, :, 0] - c[0]) * 0.299) ** 2
+            + ((arr[:, :, 1] - c[1]) * 0.587) ** 2
+            + ((arr[:, :, 2] - c[2]) * 0.114) ** 2
+        )
+        better = d < best_dist
+        best_dist[better] = d[better]
+        labels[better] = idx
+    del arr, best_dist
     labels = _majority_despeckle(labels, iterations=1)
 
     # Preview image (un-mirrored for easy human viewing on the site)
