@@ -188,6 +188,8 @@ def get_shelves() -> Dict[str, object]:
     philosophy = [
         b for b in all_sorted if any(g in ("Philosophy", "History", "Non-Fiction", "Strategy") for g in b.genres)
     ]
+    verne_order = ("gb-164", "gb-103", "gb-83")
+    verne_books = [b for bid in verne_order if (b := catalog.get(bid)) is not None]
 
     shelves = [
         ShelfRow(
@@ -195,6 +197,12 @@ def get_shelves() -> Dict[str, object]:
             title="Trending Now on OBB",
             subtitle=f"Top picks across {len(all_sorted):,} public-domain books ranked by the OBB popularity algorithm.",
             books=all_sorted[:16],
+        ),
+        ShelfRow(
+            id="jules_verne",
+            title="Jules Verne — Voyages Extraordinaires",
+            subtitle="Bespoke 3-color collector editions of Verne's iconic science-fiction and adventure voyages.",
+            books=verne_books,
         ),
         ShelfRow(
             id="picture_books",
