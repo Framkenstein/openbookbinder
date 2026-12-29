@@ -496,6 +496,29 @@ def test_spine_snap_latch_geometry_and_alignment():
     assert len(top_rails) == 4  # 2 lower + 2 upper catch bridges (no bottom stop on top half!)
 
 
+def test_gb164_nautilus_cover_zero_nonmanifold_edges():
+    """Regression test: intricate covers (gb-164 Twenty Thousand Leagues) must emit
+    100% watertight, zero non-manifold-edge meshes so Bambu Studio never stalls at 25%."""
+    import numpy as np
+    from backend.catalog.art import render_exact_print_labels
+    from backend.catalog.artwork_fetcher import extract_best_print_palette
+    from backend.cover_3d.vectorizer import build_smooth_vector_layer_mesh
+    from backend.main import catalog
+
+    book = catalog.get("gb-164")
+    pal = extract_best_print_palette(book.cover_palette, 3)
+    labels, _ = render_exact_print_labels(book, "front", pal, (960, 1430), cover_mode="artwork_framed", num_colors=3, flip_x=False)
+    for slot in (0, 1, 2):
+        m = build_smooth_vector_layer_mesh(labels == slot, 108.0, 161.0, 0.0, 0.64)
+        assert m is not None and len(m.faces) > 1000
+        assert m.is_watertight, f"gb-164 slot {slot} not watertight!"
+        es = np.sort(m.edges, axis=1)
+        _, cnt = np.unique(es, axis=0, return_counts=True)
+        nm = int(np.sum(cnt != 2))
+        assert nm == 0, f"gb-164 slot {slot} has {nm} non-manifold edges!"
+
+
+
 
 
 

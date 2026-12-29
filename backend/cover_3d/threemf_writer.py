@@ -250,17 +250,26 @@ def write_multicolor_3mf(
             )
             rel_idx += 1
 
-            cname = f"{part_name}_color_{slot_idx + 1}"
+            real_slot = int(slot_idx % 100)
+            cname = f"{part_name}_color_{real_slot + 1}"
             face_count = int(len(mesh.faces))
             total_faces += face_count
-            extruder_num = int(slot_idx + 1)  # 1-based Bambu AMS slot!
+            extruder_num = int(real_slot + 1)  # 1-based Bambu AMS slot!
+
+            # Flush inlay accent colors (Z=0..art_d embedded in solid Z=0..shell_t slot-0 backing)
+            # use Bambu-native `modifier_part` so Bambu Studio paints them cleanly on Layers 1..4
+            # with zero coplanar kissing faces and zero slicing stalls!
+            mesh_z_min = float(mesh.bounds[0][2])
+            mesh_z_max = float(mesh.bounds[1][2])
+            is_flush_inlay_vol = (real_slot != 0) and (mesh_z_min <= 0.05) and (mesh_z_max <= 1.70)
+            part_subtype = "modifier_part" if is_flush_inlay_vol else "normal_part"
 
             component_xml.append(
                 f'    <component p:path="/{obj_file}" objectid="{sub_id}" p:UUID="{sub_uuid}" '
                 'transform="1 0 0 0 1 0 0 0 1 0 0 0"/>'
             )
             ms_parts.append(
-                f'    <part id="{sub_id}" subtype="normal_part">\n'
+                f'    <part id="{sub_id}" subtype="{part_subtype}">\n'
                 f'      <metadata key="name" value="{cname}"/>\n'
                 f'      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n'
                 f'      <metadata key="source_file" value="{cname}.stl"/>\n'

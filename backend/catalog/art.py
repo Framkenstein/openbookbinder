@@ -649,13 +649,32 @@ def render_exact_print_labels(
 
         # Stamp ALL title & author letters strictly onto pure CREAM INK slot (ZERO YELLOW HALO!)
         def draw_ink_text(d):
-            f_title = _load_font(max(34, int(w * 0.072)), serif=True, bold=True)
-            lines = textwrap.wrap(book.title, width=19)[:2]
-            ty = int(h * 0.132)
+            max_tw = w * 0.80
+            f_title = None
+            lines: List[str] = []
+            for scale, wrap_w, max_l in (
+                (0.072, 19, 2),
+                (0.060, 23, 2),
+                (0.052, 26, 3),
+                (0.044, 31, 3),
+                (0.038, 35, 3),
+            ):
+                cand_font = _load_font(max(22, int(w * scale)), serif=True, bold=True)
+                cand_lines = textwrap.wrap(book.title, width=wrap_w)
+                if len(cand_lines) <= max_l and all(
+                    (d.textbbox((0, 0), ln, font=cand_font)[2] - d.textbbox((0, 0), ln, font=cand_font)[0]) <= max_tw
+                    for ln in cand_lines
+                ):
+                    f_title, lines = cand_font, cand_lines
+                    break
+            if f_title is None:
+                f_title = _load_font(max(22, int(w * 0.038)), serif=True, bold=True)
+                lines = textwrap.wrap(book.title, width=35)[:3]
+            ty = int(h * 0.130)
             for line in lines:
                 lb = d.textbbox((0, 0), line, font=f_title)
                 d.text(((w - (lb[2] - lb[0])) // 2, ty), line, fill=255, font=f_title)
-                ty += int((lb[3] - lb[1]) * 1.15)
+                ty += int((lb[3] - lb[1]) * 1.18)
             f_author = _load_font(max(24, int(w * 0.048)), serif=False, bold=True)
             atxt = book.author.upper()
             ab = d.textbbox((0, 0), atxt, font=f_author)

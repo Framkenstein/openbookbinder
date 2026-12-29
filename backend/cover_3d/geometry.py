@@ -564,9 +564,13 @@ def build_colored_panel(
             if mesh is not None and len(mesh.faces) > 0:
                 result[slot_i] = mesh
     else:
+        # Bambu-native FLUSH INLAY architecture:
+        # 1) Full-thickness solid backing (Z=0..shell_t, `normal_part`, bg_slot) — 1 clean watertight slab!
+        # 2) Accent/ink artwork volumes (Z=0..art_d, `modifier_part` in threemf_writer, slot != bg_slot)
+        #    cut seamlessly into Layers 1..4 without coplanar Z=0.64 kissing faces that stall Bambu Studio!
         for slot in sorted(np.unique(eff_labels)):
             slot_i = int(slot)
-            if slot_i < 0:
+            if slot_i < 0 or slot_i == bg_slot:
                 continue
             mask = eff_labels == slot_i
             mesh = None
@@ -582,17 +586,14 @@ def build_colored_panel(
                 result[slot_i] = mesh
 
         backing = custom_backing if custom_backing is not None else _make_rounded_chamfered_box(
-            x_offset, x_offset + width_mm, y_offset, y_offset + height_mm, art_d, shell_t,
+            x_offset, x_offset + width_mm, y_offset, y_offset + height_mm, 0.0, shell_t,
             corner_radius_mm=corner_radius_mm,
             round_corners=round_corners,
             edge_chamfer_mm=edge_chamfer_mm,
             chamfer_edges=chamfer_edges,
         )
         base_parts = [backing] + (extra_base_meshes or [])
-        if bg_slot in result:
-            result[bg_slot] = trimesh.util.concatenate([result[bg_slot]] + base_parts)
-        else:
-            result[bg_slot] = trimesh.util.concatenate(base_parts)
+        result[bg_slot] = trimesh.util.concatenate(base_parts)
 
     return result
 
@@ -753,7 +754,7 @@ def build_complete_cover_assembly(
                 top_extras.append(_make_box_mesh(w_mm, w_mm + 5.0, 0.0, top_h_mm - 2.0, 0.0, 0.64))
 
             panel_style = "flush_inlay" if (is_spine and include_binding_hardware and w_mm >= 8.5) else art_style
-            panel_back_z0 = 0.0 if panel_style == "raised_relief" else art_d
+            panel_back_z0 = 0.0
             panel_chamfer = 0.0 if panel_style == "raised_relief" else edge_chamfer_mm
             if base_name == "front_cover":
                 bot_rc, top_rc = (False, True, False, False), (False, False, True, False)
