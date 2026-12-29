@@ -687,6 +687,12 @@ async def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
     )
     assembly["parts"].clear()
     gc.collect()
+    try:
+        import ctypes
+
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
 
     tips = [
         f"Load these {len(palette_hex)} filaments into your AMS / AMS Lite / MMU slots in order: " + ", ".join(palette_names) + ".",
