@@ -557,9 +557,10 @@ async def generate_cover_3d(req: Cover3DRequest) -> Cover3DResponse:
         palette_hex = _sort_palette_by_luminance(palette_hex)
         palette_names = [name_map.get(h.upper(), f"AMS Slot {i+1}") for i, h in enumerate(palette_hex)]
 
-    # ULTRA-HIGH-DEFINITION 960px vector tracing (~0.11 mm/px for razor-sharp small back/front lettering!)
-    grid_w = 960
-    grid_h = max(840, int(round(grid_w * (spine_info.cover_height_mm / max(10.0, spine_info.cover_width_mm)))))
+    # High-definition vector tracing (960 px framed for crisp small lettering; 680 px full-bleed
+    # keeps intricate edge-to-edge illustrations fast & safely inside Render's 512 MB RAM ceiling!)
+    grid_w = 680 if req.cover_mode == "artwork_fullbleed" else 960
+    grid_h = max(720, int(round(grid_w * (spine_info.cover_height_mm / max(10.0, spine_info.cover_width_mm)))))
     spine_grid_w = max(160, min(320, int(round(spine_info.outer_spine_width_mm * 9.0))))
 
     # Flip X on flush_inlay because it prints face-DOWN on the build plate!

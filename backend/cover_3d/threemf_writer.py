@@ -192,8 +192,7 @@ def write_multicolor_3mf(
         }
         center_parts = False
 
-    # Prepare standalone object sub-models + relationship entries + metadata
-    sub_models: Dict[str, str] = {}
+    # Stream standalone object sub-models directly into the zip to stay light on RAM!
     rels_entries: List[str] = []
     root_objects: List[str] = []
     build_items: List[str] = []
@@ -224,203 +223,201 @@ def write_multicolor_3mf(
         spread_shift_x = bed_x_mm * 0.5 - total_w * 0.5
         spread_shift_y = bed_x_mm * 0.5 - max_h * 0.5
 
-    for part_name, slot_dict in parts.items():
-        if not slot_dict:
-            continue
-        parent_id = next_id
-        next_id += 1
-        parent_uuid = _det_uuid(f"parent/{title}/{part_name}/{parent_id}")
-        component_xml: List[str] = []
-        ms_parts: List[str] = []
-        total_faces = 0
+    with zipfile.ZipFile(out_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for part_name, slot_dict in parts.items():
+            if not slot_dict:
+                continue
+            parent_id = next_id
+            next_id += 1
+            parent_uuid = _det_uuid(f"parent/{title}/{part_name}/{parent_id}")
+            component_xml: List[str] = []
+            ms_parts: List[str] = []
+            total_faces = 0
 
-        for slot_idx in sorted(slot_dict.keys()):
-            mesh = slot_dict[slot_idx]
-            if mesh is None or len(mesh.faces) == 0:
+            for slot_idx in sorted(slot_dict.keys()):
+                mesh = slot_dict[slot_idx]
+                if mesh is None or len(mesh.faces) == 0:
+                    continue
+
+                sub_id = next_id
+                next_id += 1
+                sub_uuid = _det_uuid(f"sub/{title}/{part_name}/{slot_idx}/{sub_id}")
+                obj_file = f"3D/Objects/object_{sub_id}.model"
+                zf.writestr(obj_file, _format_object_model_xml(mesh, sub_id, sub_uuid))
+                rels_entries.append(
+                    f' <Relationship Target="/{obj_file}" Id="rel-{rel_idx}" '
+                    'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
+                )
+                rel_idx += 1
+
+                real_slot = int(slot_idx % 100)
+                cname = f"{part_name}_color_{real_slot + 1}"
+                face_count = int(len(mesh.faces))
+                total_faces += face_count
+                extruder_num = int(real_slot + 1)  # 1-based Bambu AMS slot!
+
+                # Flush inlay accent colors (Z=0..art_d embedded in solid Z=0..shell_t slot-0 backing)
+                # use Bambu-native `modifier_part` so Bambu Studio paints them cleanly on Layers 1..4
+                # with zero coplanar kissing faces and zero slicing stalls!
+                mesh_z_min = float(mesh.bounds[0][2])
+                mesh_z_max = float(mesh.bounds[1][2])
+                is_flush_inlay_vol = (real_slot != 0) and (mesh_z_min <= 0.05) and (mesh_z_max <= 1.70)
+                part_subtype = "modifier_part" if is_flush_inlay_vol else "normal_part"
+
+                component_xml.append(
+                    f'    <component p:path="/{obj_file}" objectid="{sub_id}" p:UUID="{sub_uuid}" '
+                    'transform="1 0 0 0 1 0 0 0 1 0 0 0"/>'
+                )
+                ms_parts.append(
+                    f'    <part id="{sub_id}" subtype="{part_subtype}">\n'
+                    f'      <metadata key="name" value="{cname}"/>\n'
+                    f'      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n'
+                    f'      <metadata key="source_file" value="{cname}.stl"/>\n'
+                    f'      <metadata key="source_object_id" value="0"/>\n'
+                    f'      <metadata key="source_volume_id" value="0"/>\n'
+                    f'      <metadata key="extruder" value="{extruder_num}"/>\n'
+                    f'      <mesh_stat face_count="{face_count}" edges_fixed="0" degenerate_facets="0" '
+                    f'facets_removed="0" facets_reversed="0" backwards_edges="0"/>\n'
+                    f'    </part>'
+                )
+
+            if not component_xml:
                 continue
 
-            sub_id = next_id
-            next_id += 1
-            sub_uuid = _det_uuid(f"sub/{title}/{part_name}/{slot_idx}/{sub_id}")
-            obj_file = f"3D/Objects/object_{sub_id}.model"
-            sub_models[obj_file] = _format_object_model_xml(mesh, sub_id, sub_uuid)
-            rels_entries.append(
-                f' <Relationship Target="/{obj_file}" Id="rel-{rel_idx}" '
-                'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'
-            )
-            rel_idx += 1
-
-            real_slot = int(slot_idx % 100)
-            cname = f"{part_name}_color_{real_slot + 1}"
-            face_count = int(len(mesh.faces))
-            total_faces += face_count
-            extruder_num = int(real_slot + 1)  # 1-based Bambu AMS slot!
-
-            # Flush inlay accent colors (Z=0..art_d embedded in solid Z=0..shell_t slot-0 backing)
-            # use Bambu-native `modifier_part` so Bambu Studio paints them cleanly on Layers 1..4
-            # with zero coplanar kissing faces and zero slicing stalls!
-            mesh_z_min = float(mesh.bounds[0][2])
-            mesh_z_max = float(mesh.bounds[1][2])
-            is_flush_inlay_vol = (real_slot != 0) and (mesh_z_min <= 0.05) and (mesh_z_max <= 1.70)
-            part_subtype = "modifier_part" if is_flush_inlay_vol else "normal_part"
-
-            component_xml.append(
-                f'    <component p:path="/{obj_file}" objectid="{sub_id}" p:UUID="{sub_uuid}" '
-                'transform="1 0 0 0 1 0 0 0 1 0 0 0"/>'
-            )
-            ms_parts.append(
-                f'    <part id="{sub_id}" subtype="{part_subtype}">\n'
-                f'      <metadata key="name" value="{cname}"/>\n'
-                f'      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n'
-                f'      <metadata key="source_file" value="{cname}.stl"/>\n'
-                f'      <metadata key="source_object_id" value="0"/>\n'
-                f'      <metadata key="source_volume_id" value="0"/>\n'
-                f'      <metadata key="extruder" value="{extruder_num}"/>\n'
-                f'      <mesh_stat face_count="{face_count}" edges_fixed="0" degenerate_facets="0" '
-                f'facets_removed="0" facets_reversed="0" backwards_edges="0"/>\n'
-                f'    </part>'
+            root_objects.append(
+                f'  <object id="{parent_id}" p:UUID="{parent_uuid}" type="model">\n'
+                '   <components>\n'
+                + "\n".join(component_xml)
+                + '\n   </components>\n'
+                '  </object>'
             )
 
-        if not component_xml:
-            continue
+            # Place cleanly in positive printable coordinates
+            if center_parts:
+                tx, ty = layout.get(part_name, (0.0, 0.0))
+                tx += spread_shift_x
+                ty += spread_shift_y
+            else:
+                bmin, bmax = part_bounds.get(part_name, ([0, 0, 0], [cover_w_mm, cover_w_mm, 2]))
+                tx_base, ty_base = layout.get(part_name, (0.0, 0.0))
+                pw = float(bmax[0] - bmin[0])
+                ph = float(bmax[1] - bmin[1])
+                tx = tx_base + (bed_x_mm - pw) * 0.5 - float(bmin[0])
+                ty = ty_base + (bed_x_mm - ph) * 0.5 - float(bmin[1])
 
-        root_objects.append(
-            f'  <object id="{parent_id}" p:UUID="{parent_uuid}" type="model">\n'
-            '   <components>\n'
-            + "\n".join(component_xml)
-            + '\n   </components>\n'
-            '  </object>'
+            item_uuid = _det_uuid(f"item/{title}/{part_name}/{parent_id}")
+            build_items.append(
+                f'  <item objectid="{parent_id}" p:UUID="{item_uuid}" '
+                f'transform="1 0 0 0 1 0 0 0 1 {tx:.3f} {ty:.3f} 0" printable="1"/>'
+            )
+            ms_objects.append(
+                f'  <object id="{parent_id}">\n'
+                f'    <metadata key="name" value="OBB_{part_name}"/>\n'
+                f'    <metadata key="extruder" value="1"/>\n'
+                f'    <metadata face_count="{total_faces}"/>\n'
+                + "\n".join(ms_parts)
+                + '\n  </object>'
+            )
+
+        safe_title = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        root_model_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<model unit="millimeter" xml:lang="en-US" '
+            'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
+            'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" '
+            'xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" '
+            'requiredextensions="p">\n'
+            ' <metadata name="Application">BambuStudio-02.02.02.56</metadata>\n'
+            ' <metadata name="BambuStudio:3mfVersion">1</metadata>\n'
+            f' <metadata name="Description">Generated by OpenBookBinder (openbookbinder.com)</metadata>\n'
+            f' <metadata name="Title">{safe_title} — OpenBookBinder Cover</metadata>\n'
+            ' <resources>\n'
+            + "\n".join(root_objects)
+            + '\n </resources>\n'
+            f' <build p:UUID="{_det_uuid(f"build/{title}")}">\n'
+            + "\n".join(build_items)
+            + '\n </build>\n'
+            '</model>\n'
         )
 
-        # Place cleanly in positive printable coordinates
+        # Build Bambu-valid <plate> assignments so multi-part covers open cleanly separated!
+        plate_xml_chunks: List[str] = []
         if center_parts:
-            tx, ty = layout.get(part_name, (0.0, 0.0))
-            tx += spread_shift_x
-            ty += spread_shift_y
-        else:
-            bmin, bmax = part_bounds.get(part_name, ([0, 0, 0], [cover_w_mm, cover_w_mm, 2]))
-            tx_base, ty_base = layout.get(part_name, (0.0, 0.0))
-            pw = float(bmax[0] - bmin[0])
-            ph = float(bmax[1] - bmin[1])
-            tx = tx_base + (bed_x_mm - pw) * 0.5 - float(bmin[0])
-            ty = ty_base + (bed_x_mm - ph) * 0.5 - float(bmin[1])
-
-        item_uuid = _det_uuid(f"item/{title}/{part_name}/{parent_id}")
-        build_items.append(
-            f'  <item objectid="{parent_id}" p:UUID="{item_uuid}" '
-            f'transform="1 0 0 0 1 0 0 0 1 {tx:.3f} {ty:.3f} 0" printable="1"/>'
-        )
-        ms_objects.append(
-            f'  <object id="{parent_id}">\n'
-            f'    <metadata key="name" value="OBB_{part_name}"/>\n'
-            f'    <metadata key="extruder" value="1"/>\n'
-            f'    <metadata face_count="{total_faces}"/>\n'
-            + "\n".join(ms_parts)
-            + '\n  </object>'
-        )
-
-    safe_title = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    root_model_xml = (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<model unit="millimeter" xml:lang="en-US" '
-        'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
-        'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" '
-        'xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" '
-        'requiredextensions="p">\n'
-        ' <metadata name="Application">BambuStudio-02.02.02.56</metadata>\n'
-        ' <metadata name="BambuStudio:3mfVersion">1</metadata>\n'
-        f' <metadata name="Description">Generated by OpenBookBinder (openbookbinder.com)</metadata>\n'
-        f' <metadata name="Title">{safe_title} — OpenBookBinder Cover</metadata>\n'
-        ' <resources>\n'
-        + "\n".join(root_objects)
-        + '\n </resources>\n'
-        f' <build p:UUID="{_det_uuid(f"build/{title}")}">\n'
-        + "\n".join(build_items)
-        + '\n </build>\n'
-        '</model>\n'
-    )
-
-    # Build Bambu-valid <plate> assignments so multi-part covers open cleanly separated!
-    plate_xml_chunks: List[str] = []
-    if center_parts:
-        inst_lines = [
-            f'    <model_instance>\n      <metadata key="object_id" value="{oid}"/>\n'
-            f'      <metadata key="instance_id" value="0"/>\n      <metadata key="identify_id" value="{oid}"/>\n    </model_instance>'
-            for oid in [int(x.split('id="')[1].split('"')[0]) for x in ms_objects]
-        ]
-        plate_xml_chunks.append(
-            '  <plate>\n    <metadata key="plater_id" value="1"/>\n'
-            '    <metadata key="plater_name" value="OBB Full Cover"/>\n'
-            '    <metadata key="locked" value="false"/>\n'
-            + "\n".join(inst_lines)
-            + '\n  </plate>'
-        )
-    else:
-        for pidx, obj_blk in enumerate(ms_objects, start=1):
-            oid = obj_blk.split('id="')[1].split('"')[0]
-            pname = obj_blk.split('key="name" value="')[1].split('"')[0]
+            inst_lines = [
+                f'    <model_instance>\n      <metadata key="object_id" value="{oid}"/>\n'
+                f'      <metadata key="instance_id" value="0"/>\n      <metadata key="identify_id" value="{oid}"/>\n    </model_instance>'
+                for oid in [int(x.split('id="')[1].split('"')[0]) for x in ms_objects]
+            ]
             plate_xml_chunks.append(
-                f'  <plate>\n    <metadata key="plater_id" value="{pidx}"/>\n'
-                f'    <metadata key="plater_name" value="{pname}"/>\n'
+                '  <plate>\n    <metadata key="plater_id" value="1"/>\n'
+                '    <metadata key="plater_name" value="OBB Full Cover"/>\n'
                 '    <metadata key="locked" value="false"/>\n'
-                '    <model_instance>\n'
-                f'      <metadata key="object_id" value="{oid}"/>\n'
-                '      <metadata key="instance_id" value="0"/>\n'
-                f'      <metadata key="identify_id" value="{oid}"/>\n'
-                '    </model_instance>\n  </plate>'
+                + "\n".join(inst_lines)
+                + '\n  </plate>'
             )
+        else:
+            for pidx, obj_blk in enumerate(ms_objects, start=1):
+                oid = obj_blk.split('id="')[1].split('"')[0]
+                pname = obj_blk.split('key="name" value="')[1].split('"')[0]
+                plate_xml_chunks.append(
+                    f'  <plate>\n    <metadata key="plater_id" value="{pidx}"/>\n'
+                    f'    <metadata key="plater_name" value="{pname}"/>\n'
+                    '    <metadata key="locked" value="false"/>\n'
+                    '    <model_instance>\n'
+                    f'      <metadata key="object_id" value="{oid}"/>\n'
+                    '      <metadata key="instance_id" value="0"/>\n'
+                    f'      <metadata key="identify_id" value="{oid}"/>\n'
+                    '    </model_instance>\n  </plate>'
+                )
 
-    model_settings_xml = (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<config>\n'
-        + "\n".join(ms_objects)
-        + "\n"
-        + "\n".join(plate_xml_chunks)
-        + '\n</config>\n'
-    )
+        model_settings_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<config>\n'
+            + "\n".join(ms_objects)
+            + "\n"
+            + "\n".join(plate_xml_chunks)
+            + '\n</config>\n'
+        )
 
-    rels_3d_xml = (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
-        + "\n".join(rels_entries)
-        + '\n</Relationships>\n'
-    )
+        rels_3d_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
+            + "\n".join(rels_entries)
+            + '\n</Relationships>\n'
+        )
 
-    content_types_xml = (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n'
-        ' <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n'
-        ' <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>\n'
-        ' <Default Extension="png" ContentType="image/png"/>\n'
-        ' <Default Extension="config" ContentType="text/xml"/>\n'
-        '</Types>\n'
-    )
+        content_types_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n'
+            ' <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n'
+            ' <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>\n'
+            ' <Default Extension="png" ContentType="image/png"/>\n'
+            ' <Default Extension="config" ContentType="text/xml"/>\n'
+            '</Types>\n'
+        )
 
-    root_rels_xml = (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
-        ' <Relationship Target="/3D/3dmodel.model" Id="rel-1" '
-        'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>\n'
-        '</Relationships>\n'
-    )
+        root_rels_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
+            ' <Relationship Target="/3D/3dmodel.model" Id="rel-1" '
+            'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>\n'
+            '</Relationships>\n'
+        )
 
-    slice_info_xml = (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<config>\n'
-        '  <header>\n'
-        '    <header_item key="X-BBL-Client-Type" value="slicer"/>\n'
-        '    <header_item key="X-BBL-Client-Version" value="02.02.02.56"/>\n'
-        '  </header>\n'
-        '</config>\n'
-    )
+        slice_info_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<config>\n'
+            '  <header>\n'
+            '    <header_item key="X-BBL-Client-Type" value="slicer"/>\n'
+            '    <header_item key="X-BBL-Client-Version" value="02.02.02.56"/>\n'
+            '  </header>\n'
+            '</config>\n'
+        )
 
-    with zipfile.ZipFile(out_path, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("[Content_Types].xml", content_types_xml)
         zf.writestr("_rels/.rels", root_rels_xml)
         zf.writestr("3D/3dmodel.model", root_model_xml)
         zf.writestr("3D/_rels/3dmodel.model.rels", rels_3d_xml)
-        for obj_file, xml_body in sub_models.items():
-            zf.writestr(obj_file, xml_body)
         zf.writestr("Metadata/model_settings.config", model_settings_xml)
         zf.writestr("Metadata/slice_info.config", slice_info_xml)
         if _TEMPLATE_PATH.exists():
