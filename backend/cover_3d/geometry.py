@@ -641,6 +641,16 @@ def build_complete_cover_assembly(
     back_z0 = 0.0 if art_style == "raised_relief" else art_d
     back_z1 = shell_t
 
+    # Face-down `flush_inlay` prints mirrored across X (`flip_x=True`), so when the
+    # printed board is flipped 180° around Y to face outward on the book:
+    # - `front_cover` hinge belongs on RIGHT (+X) on the plate -> LEFT spine edge on the book!
+    # - `back_cover`  hinge belongs on LEFT  (0)  on the plate -> RIGHT spine edge on the book!
+    is_face_down = art_style == "flush_inlay"
+    front_hinge_x = cover_w_mm if is_face_down else 0.0
+    front_side_sign = 1.0 if is_face_down else -1.0
+    back_hinge_x = 0.0 if is_face_down else cover_w_mm
+    back_side_sign = -1.0 if is_face_down else 1.0
+
     parts: Dict[str, Dict[int, trimesh.Trimesh]] = {}
 
     if not do_split:
@@ -649,8 +659,8 @@ def build_complete_cover_assembly(
         spine_extras: List[trimesh.Trimesh] = []
 
         if hinge_type == "filament_pin":
-            back_extras.append(_build_hinge_knuckles(cover_w_mm, 0.0, cover_h_mm, shell_t, is_cover_side=True, side_sign=1.0, num_segments=8))
-            front_extras.append(_build_hinge_knuckles(0.0, 0.0, cover_h_mm, shell_t, is_cover_side=True, side_sign=-1.0, num_segments=8))
+            back_extras.append(_build_hinge_knuckles(back_hinge_x, 0.0, cover_h_mm, shell_t, is_cover_side=True, side_sign=back_side_sign, num_segments=8))
+            front_extras.append(_build_hinge_knuckles(front_hinge_x, 0.0, cover_h_mm, shell_t, is_cover_side=True, side_sign=front_side_sign, num_segments=8))
             spine_extras.append(_build_hinge_knuckles(0.0, 0.0, cover_h_mm, shell_t, is_cover_side=False, side_sign=-1.0, num_segments=8))
             spine_extras.append(_build_hinge_knuckles(spine_w_mm, 0.0, cover_h_mm, shell_t, is_cover_side=False, side_sign=1.0, num_segments=8))
 
@@ -675,23 +685,29 @@ def build_complete_cover_assembly(
             spine_extras.append(_make_box_mesh(-5.0, 0.0, 2.0, cover_h_mm - 2.0, 0.0, 0.64))
             spine_extras.append(_make_box_mesh(spine_w_mm, spine_w_mm + 5.0, 2.0, cover_h_mm - 2.0, 0.0, 0.64))
 
-        # Front cover hinge is on LEFT (x=0) -> round RIGHT outer corners (br, tr) + chamfer (right, bottom, top)
-        # Back cover hinge is on RIGHT (x=w) -> round LEFT outer corners (bl, tl) + chamfer (left, bottom, top)
+        # Round & chamfer the OUTER edge (opposite the hinge edge!)
+        if is_face_down:
+            front_rc, front_ce = (True, False, False, True), (True, False, True, True)
+            back_rc, back_ce = (False, True, True, False), (False, True, True, True)
+        else:
+            front_rc, front_ce = (False, True, True, False), (False, True, True, True)
+            back_rc, back_ce = (True, False, False, True), (True, False, True, True)
+
         parts["front_cover"] = build_colored_panel(
             front_labels, cover_w_mm, cover_h_mm, shell_t, art_depth_mm, art_style, bg_slot, 0.0, 0.0, front_extras,
             corner_radius_mm=corner_radius_mm,
-            round_corners=(False, True, True, False),
+            round_corners=front_rc,
             edge_chamfer_mm=edge_chamfer_mm,
-            chamfer_edges=(False, True, True, True),
+            chamfer_edges=front_ce,
         )
         spine_style = "flush_inlay" if (include_binding_hardware and spine_w_mm >= 8.5) else art_style
         parts["spine"] = build_colored_panel(spine_labels, spine_w_mm, cover_h_mm, shell_t, art_depth_mm, spine_style, bg_slot, 0.0, 0.0, spine_extras)
         parts["back_cover"] = build_colored_panel(
             back_labels, cover_w_mm, cover_h_mm, shell_t, art_depth_mm, art_style, bg_slot, 0.0, 0.0, back_extras,
             corner_radius_mm=corner_radius_mm,
-            round_corners=(True, False, False, True),
+            round_corners=back_rc,
             edge_chamfer_mm=edge_chamfer_mm,
-            chamfer_edges=(True, False, True, True),
+            chamfer_edges=back_ce,
         )
         max_part_h = cover_h_mm
     else:
@@ -715,11 +731,11 @@ def build_complete_cover_assembly(
 
             if hinge_type == "filament_pin":
                 if base_name == "back_cover":
-                    bot_extras.append(_build_hinge_knuckles(w_mm, 0.0, bot_h_mm, shell_t, True, 1.0, num_segments=4, seg_offset=0))
-                    top_extras.append(_build_hinge_knuckles(w_mm, 0.0, top_h_mm, shell_t, True, 1.0, num_segments=4, seg_offset=4))
+                    bot_extras.append(_build_hinge_knuckles(back_hinge_x, 0.0, bot_h_mm, shell_t, True, back_side_sign, num_segments=4, seg_offset=0))
+                    top_extras.append(_build_hinge_knuckles(back_hinge_x, 0.0, top_h_mm, shell_t, True, back_side_sign, num_segments=4, seg_offset=4))
                 elif base_name == "front_cover":
-                    bot_extras.append(_build_hinge_knuckles(0.0, 0.0, bot_h_mm, shell_t, True, -1.0, num_segments=4, seg_offset=0))
-                    top_extras.append(_build_hinge_knuckles(0.0, 0.0, top_h_mm, shell_t, True, -1.0, num_segments=4, seg_offset=4))
+                    bot_extras.append(_build_hinge_knuckles(front_hinge_x, 0.0, bot_h_mm, shell_t, True, front_side_sign, num_segments=4, seg_offset=0))
+                    top_extras.append(_build_hinge_knuckles(front_hinge_x, 0.0, top_h_mm, shell_t, True, front_side_sign, num_segments=4, seg_offset=4))
                 else:  # spine
                     bot_extras.append(_build_hinge_knuckles(0.0, 0.0, bot_h_mm, shell_t, False, -1.0, num_segments=4, seg_offset=0))
                     bot_extras.append(_build_hinge_knuckles(w_mm, 0.0, bot_h_mm, shell_t, False, 1.0, num_segments=4, seg_offset=0))
@@ -757,12 +773,20 @@ def build_complete_cover_assembly(
             panel_back_z0 = 0.0
             panel_chamfer = 0.0 if panel_style == "raised_relief" else edge_chamfer_mm
             if base_name == "front_cover":
-                bot_rc, top_rc = (False, True, False, False), (False, False, True, False)
-                bot_ce, top_ce = (False, True, True, False), (False, True, False, True)
+                if is_face_down:
+                    bot_rc, top_rc = (True, False, False, False), (False, False, False, True)
+                    bot_ce, top_ce = (True, False, True, False), (True, False, False, True)
+                else:
+                    bot_rc, top_rc = (False, True, False, False), (False, False, True, False)
+                    bot_ce, top_ce = (False, True, True, False), (False, True, False, True)
                 cr = corner_radius_mm
             elif base_name == "back_cover":
-                bot_rc, top_rc = (True, False, False, False), (False, False, False, True)
-                bot_ce, top_ce = (True, False, True, False), (True, False, False, True)
+                if is_face_down:
+                    bot_rc, top_rc = (False, True, False, False), (False, False, True, False)
+                    bot_ce, top_ce = (False, True, True, False), (False, True, False, True)
+                else:
+                    bot_rc, top_rc = (True, False, False, False), (False, False, False, True)
+                    bot_ce, top_ce = (True, False, True, False), (True, False, False, True)
                 cr = corner_radius_mm
             else:
                 bot_rc = top_rc = (False, False, False, False)

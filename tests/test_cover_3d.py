@@ -312,9 +312,12 @@ def test_hinge_knuckle_bores_completely_clear():
         include_binding_hardware=True,
     )
 
+    # flush_inlay prints face-DOWN (mirrored across X), so:
+    # - front_cover hinge is on RIGHT (+X = cover_w) -> LEFT spine edge when flipped over!
+    # - back_cover  hinge is on LEFT  (0.0)            -> RIGHT spine edge when flipped over!
     checks = [
-        ("front_cover", 0.0 - outer_r * 0.95),
-        ("back_cover", cover_w + outer_r * 0.95),
+        ("front_cover", cover_w + outer_r * 0.95),
+        ("back_cover", 0.0 - outer_r * 0.95),
         ("spine", 0.0 - outer_r * 0.95),
         ("spine", spine_w + outer_r * 0.95),
     ]
@@ -420,28 +423,41 @@ def test_rounded_outer_corners_and_chamfer_uncut_and_split():
 
     asm_u = build_complete_cover_assembly(
         f_lbl, b_lbl, s_lbl, cover_w_mm=108.0, cover_h_mm=161.0, spine_w_mm=16.0,
-        corner_radius_mm=5.5, edge_chamfer_mm=0.55,
+        art_style="flush_inlay", corner_radius_mm=5.5, edge_chamfer_mm=0.55,
     )
     assert asm_u["dimensions"]["corner_radius_mm"] == 5.5
-    # Front cover outer right corner clipped -> no vertex at (108, 0)
+    # flush_inlay prints face-down (flipped X):
+    # - front_cover hinge is RIGHT (x=108), outer rounded edge is LEFT (x=0 -> no vertex at (0, 0))
+    # - back_cover  hinge is LEFT  (x=0),   outer rounded edge is RIGHT (x=108 -> no vertex at (108, 0))
     fv = asm_u["parts"]["front_cover"][0].vertices
-    assert not any(v[0] > 107.9 and v[1] < 0.1 and v[2] < 2.35 for v in fv)
-    # Back cover outer left corner clipped -> no vertex at (0, 0)
+    assert not any(v[0] < 0.1 and v[1] < 0.1 and v[2] < 2.35 for v in fv)
+    assert float(fv[:, 0].max()) > 108.0 + 3.0  # hinge knuckles protrude RIGHT on build plate
     bv = asm_u["parts"]["back_cover"][0].vertices
-    assert not any(v[0] < 0.1 and v[1] < 0.1 and v[2] < 2.35 for v in bv)
+    assert not any(v[0] > 107.9 and v[1] < 0.1 and v[2] < 2.35 for v in bv)
+    assert float(bv[:, 0].min()) < -3.0  # hinge knuckles protrude LEFT on build plate
 
-    # Auto-split Digest on A1 mini: bottom keeps outer-bottom rounded & top seam straight!
+    # Auto-split Digest on A1 mini (flush_inlay): bottom keeps outer-bottom-LEFT rounded & top seam straight!
     asm_s = build_complete_cover_assembly(
         f_lbl, b_lbl, s_lbl, cover_w_mm=142.0, cover_h_mm=222.0, spine_w_mm=18.0,
-        bed_x_mm=180.0, bed_y_mm=180.0, auto_split_for_bed=True,
+        art_style="flush_inlay", bed_x_mm=180.0, bed_y_mm=180.0, auto_split_for_bed=True,
         corner_radius_mm=5.5, edge_chamfer_mm=0.55,
     )
     assert asm_s["split_info"]["is_split"] is True
     fbv = asm_s["parts"]["front_cover_bottom"][0].vertices
-    # Outer-bottom-right rounded (no vertex at (142, 0))
-    assert not any(v[0] > 141.9 and v[1] < 0.1 and v[2] < 2.35 for v in fbv)
-    # Split seam at y=111 stays crisp on outer right edge (vertex at x≈142, y≈111)
-    assert any(v[0] > 141.9 and 110.5 < v[1] < 111.5 for v in fbv)
+    # Outer-bottom-left rounded (no vertex at (0, 0))
+    assert not any(v[0] < 0.1 and v[1] < 0.1 and v[2] < 2.35 for v in fbv)
+    # Split seam at y=111 stays crisp on outer left edge (vertex at x≈0, y≈111)
+    assert any(v[0] < 0.1 and 110.5 < v[1] < 111.5 for v in fbv)
+    # Hinge protrudes RIGHT (+X)
+    assert float(fbv[:, 0].max()) > 142.0 + 3.0
+
+    # Verify raised_relief (face-UP, unmirrored) keeps front hinge LEFT & back hinge RIGHT
+    asm_r = build_complete_cover_assembly(
+        f_lbl, b_lbl, s_lbl, cover_w_mm=108.0, cover_h_mm=161.0, spine_w_mm=16.0,
+        art_style="raised_relief", corner_radius_mm=5.5, edge_chamfer_mm=0.55,
+    )
+    assert float(asm_r["parts"]["front_cover"][0].vertices[:, 0].min()) < -3.0
+    assert float(asm_r["parts"]["back_cover"][0].vertices[:, 0].max()) > 108.0 + 3.0
 
 
 def test_spine_snap_latch_geometry_and_alignment():
