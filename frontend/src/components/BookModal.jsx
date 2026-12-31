@@ -252,7 +252,7 @@ export default function BookModal({ book, initialTab = 'overview', config, onCov
     customFrontUrl ||
     `/api/books/${book.id}/cover/front.png?mode=${encodeURIComponent(coverMode)}&colors=${numColors}`;
   const previewBack = coverResult?.preview_back_url || customBackUrl || `/api/books/${book.id}/cover/back.png`;
-  const previewSpine = coverResult?.preview_spine_url || `/api/books/${book.id}/cover/spine.png`;
+  const previewSpine = coverResult?.preview_spine_url || `/api/books/${book.id}/cover/spine.png?v=2`;
   const activePrimaryHex = coverResult?.palette_hex?.[0] || (paletteId && palettes[paletteId]?.[0]?.hex) || book.cover_palette?.[0] || '#182438';
   const willAutoSplit = Boolean(
     autoSplitForBed && spineInfo && spineInfo.cover_height_mm > selectedPrinter.bed_y_mm - 6
