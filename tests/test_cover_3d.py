@@ -534,6 +534,38 @@ def test_gb164_nautilus_cover_zero_nonmanifold_edges():
         assert nm == 0, f"gb-164 slot {slot} has {nm} non-manifold edges!"
 
 
+def test_spine_long_titles_not_truncated(monkeypatch):
+    """Ensure long titles (especially gb-164 Twenty Thousand Leagues Under the Seas)
+    fit on both the spine preview strip and the 3D-print spine labels without '...'."""
+    from PIL import ImageDraw
+    from backend.catalog import art as art_mod
+    from backend.main import catalog
+
+    drawn_texts = []
+    orig_text = ImageDraw.ImageDraw.text
+
+    def spy_text(self, xy, text, *args, **kwargs):
+        drawn_texts.append(text)
+        return orig_text(self, xy, text, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", spy_text)
+
+    for book_id in ("gb-164", "gb-11", "gb-1513"):
+        book = catalog.get(book_id)
+        assert book is not None
+        pal = book.cover_palette[:3]
+
+        drawn_texts.clear()
+        art_mod.render_spine_strip(book, pal)
+        assert book.title in drawn_texts, f"Spine strip truncated {book_id}: {drawn_texts}"
+        assert not any("..." in t for t in drawn_texts), f"Ellipsis found in {book_id} strip: {drawn_texts}"
+
+        drawn_texts.clear()
+        art_mod.render_exact_print_labels(book, "spine", pal, (160, 1430), num_colors=3, flip_x=False)
+        assert book.title in drawn_texts, f"3D spine truncated {book_id}: {drawn_texts}"
+        assert not any("..." in t for t in drawn_texts), f"Ellipsis found in {book_id} 3D spine: {drawn_texts}"
+
+
 
 
 

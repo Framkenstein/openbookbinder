@@ -521,35 +521,54 @@ def render_spine_strip(
     tdraw = ImageDraw.Draw(text_canvas)
 
     last_name = book.author.split()[-1].upper()
-    # Generous bold sizing so letters print crisp & clearly readable on a 0.4 mm nozzle!
-    f_a = _load_font(max(24, min(72, int(w * 0.34))), serif=False, bold=True)
+    # Scale author relative to spine length too so long names never starve the title
+    a_size = max(18, min(52, int(w * 0.24), int(h * 0.036)))
+    f_a = _load_font(a_size, serif=False, bold=True)
+    max_author_w = int(canvas_len * 0.26)
+    while a_size > 16 and (tdraw.textbbox((0, 0), last_name, font=f_a)[2] - tdraw.textbbox((0, 0), last_name, font=f_a)[0]) > max_author_w:
+        a_size -= 2
+        f_a = _load_font(a_size, serif=False, bold=True)
     ab = tdraw.textbbox((0, 0), last_name, font=f_a)
     author_w = ab[2] - ab[0]
     author_x = canvas_len - author_w - 16
 
     # Reserve clean clearance gap so long titles NEVER collide with author!
-    max_title_w = max(140, author_x - 52)
+    max_title_w = max(140, author_x - 48)
     title_str = (title_override or book.title).strip()
-    f_size = max(28, min(92, int(w * 0.48)))
+    f_size = max(24, min(76, int(w * 0.36), int(h * 0.056)))
     f_t = _load_font(f_size, serif=False, bold=True)
-    while f_size > 24:
+    while f_size > 14:
         tb = tdraw.textbbox((0, 0), title_str, font=f_t)
         if (tb[2] - tb[0]) <= max_title_w:
             break
         f_size -= 2
         f_t = _load_font(f_size, serif=False, bold=True)
+    # If a very long title still overflows, step author down slightly before truncating
+    if (tdraw.textbbox((0, 0), title_str, font=f_t)[2] - tdraw.textbbox((0, 0), title_str, font=f_t)[0]) > max_title_w and a_size > 18:
+        a_size = max(18, int(a_size * 0.72))
+        f_a = _load_font(a_size, serif=False, bold=True)
+        ab = tdraw.textbbox((0, 0), last_name, font=f_a)
+        author_w = ab[2] - ab[0]
+        author_x = canvas_len - author_w - 16
+        max_title_w = max(140, author_x - 48)
+        while f_size > 12:
+            tb = tdraw.textbbox((0, 0), title_str, font=f_t)
+            if (tb[2] - tb[0]) <= max_title_w:
+                break
+            f_size -= 1
+            f_t = _load_font(f_size, serif=False, bold=True)
     while len(title_str) > 10 and (tdraw.textbbox((0, 0), title_str, font=f_t)[2] - tdraw.textbbox((0, 0), title_str, font=f_t)[0]) > max_title_w:
         title_str = title_str[:-4].rstrip() + "..."
 
     tb = tdraw.textbbox((0, 0), title_str, font=f_t)
-    tdraw.text((16, (w - (tb[3] - tb[1])) // 2 - tb[1] // 2), title_str, fill=c_ink, font=f_t)
+    tdraw.text((16, (w - (tb[3] - tb[1])) // 2 - tb[1]), title_str, fill=c_ink, font=f_t)
     # Crisp brass separator diamond between title and author
-    mid_x = max(16 + (tb[2] - tb[0]) + 18, author_x - 24)
+    mid_x = max(16 + (tb[2] - tb[0]) + 16, author_x - 22)
     if mid_x < author_x - 10:
         cy = w // 2
-        ds = max(8, int(w * 0.08))
+        ds = max(7, min(14, int(a_size * 0.25)))
         tdraw.polygon([(mid_x, cy - ds), (mid_x + ds, cy), (mid_x, cy + ds), (mid_x - ds, cy)], fill=c_accent)
-    tdraw.text((author_x, (w - (ab[3] - ab[1])) // 2 - ab[1] // 2), last_name, fill=c_accent, font=f_a)
+    tdraw.text((author_x, (w - (ab[3] - ab[1])) // 2 - ab[1]), last_name, fill=c_accent, font=f_a)
 
     rotated = text_canvas.rotate(270, expand=True)
     img.paste(rotated, (0, int(h * 0.12)))
@@ -789,7 +808,12 @@ def render_exact_print_labels(
         da = ImageDraw.Draw(m_acc)
 
         last_name = book.author.split()[-1].upper()
-        f_a = _load_font(max(20, int(true_w * 0.44)), serif=False, bold=True)
+        a_size = max(20, int(true_w * 0.44))
+        f_a = _load_font(a_size, serif=False, bold=True)
+        max_author_w = int(canvas_len * 0.26)
+        while a_size > 16 and (da.textbbox((0, 0), last_name, font=f_a)[2] - da.textbbox((0, 0), last_name, font=f_a)[0]) > max_author_w:
+            a_size -= 2
+            f_a = _load_font(a_size, serif=False, bold=True)
         ab = da.textbbox((0, 0), last_name, font=f_a)
         author_w = ab[2] - ab[0]
         author_h = ab[3] - ab[1]
@@ -805,6 +829,20 @@ def render_exact_print_labels(
                 break
             f_size -= 2
             f_t = _load_font(f_size, serif=False, bold=True)
+        if (di.textbbox((0, 0), title_str, font=f_t)[2] - di.textbbox((0, 0), title_str, font=f_t)[0]) > max_title_w and a_size > 18:
+            a_size = max(18, int(a_size * 0.72))
+            f_a = _load_font(a_size, serif=False, bold=True)
+            ab = da.textbbox((0, 0), last_name, font=f_a)
+            author_w = ab[2] - ab[0]
+            author_h = ab[3] - ab[1]
+            author_x = canvas_len - author_w - 10
+            max_title_w = max(120, author_x - 36)
+            while f_size > 12:
+                tb = di.textbbox((0, 0), title_str, font=f_t)
+                if (tb[2] - tb[0]) <= max_title_w and (tb[3] - tb[1]) <= int(true_w * 0.78):
+                    break
+                f_size -= 1
+                f_t = _load_font(f_size, serif=False, bold=True)
         while len(title_str) > 8 and (di.textbbox((0, 0), title_str, font=f_t)[2] - di.textbbox((0, 0), title_str, font=f_t)[0]) > max_title_w:
             title_str = title_str[:-4].rstrip() + "..."
 
